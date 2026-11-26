@@ -10,12 +10,12 @@ class Test_RBE2(unittest.TestCase):
     def tearDown(self):
         pass
 
-    def test_rbe2_distributes_equal_on_cantilevers(self):
+    def test_rbe3_distributes_equal_on_cantilevers(self):
         """
         Symmetric model
         Two cantilevers from (0,0,0) -> (1,0,0) and (2,0,0)->(3,0,0) fixed at (0,0,0) and (3,0,0) 
-        In the middle of their tips at (1.5,0,0), an RBE2 element connected to their tips
-        The RBE2 element distributes a point load equally to the two cantilevers without adding any stiffness
+        In the middle of their tips at (1.5,0,0), an RBE3 element connected to their tips
+        The RBE3 element distributes a point load equally to the two cantilevers without adding any stiffness
         
         """
         beams = FEModel3D()
