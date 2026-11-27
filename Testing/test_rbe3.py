@@ -28,9 +28,12 @@ class Test_RBE2(unittest.TestCase):
         beams.add_node('N3', 2, 0, 0)
         beams.add_node('N4', 3, 0, 0)
 
+        beams.add_node('mid_off', 1.5, 1.0, 0) # Create an off-axis node because for now can't have colinear nodes as independent
+
         # Fixed at the ends 
         beams.def_support('N1', *([True]*6))
         beams.def_support('N4', *([True]*6))
+        beams.def_support('mid_off', *([True]*6))
 
         # beams.def_support('mid', *([True]*6)) # For now
 
@@ -48,7 +51,7 @@ class Test_RBE2(unittest.TestCase):
         beams.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
 
         # Create RBE3
-        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3'])
+        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
 
         # Add loads
         P = -1000

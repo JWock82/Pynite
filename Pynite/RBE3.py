@@ -22,16 +22,7 @@ class RBE3:
         
         """
 
-        # Calculate weighted centroid of independent nodes
-        nnodes = len(self.independent_nodes)
-        xyzs = np.empty((nnodes, 3))
-        for i,node in enumerate(self.independent_nodes):
-            xyzs[i, 0] = node.X
-            xyzs[i, 1] = node.Y
-            xyzs[i, 2] = node.Z 
 
-        # This is the coordinates of the dependent node 
-        xyz_dep = np.array([self.dependent_node.X, self.dependent_node.Y, self.dependent_node.Z]).reshape((1, 3))
 
         # Translation u_c and small rotation θ that minimizes 
         # sum(w_i * |u_i - (u_c + θ × r_i)|² ) where r_i is a vector from xyz_c to node 
@@ -43,11 +34,49 @@ class RBE3:
         # [w_0 w_1 ... w_n, -1.0].T * [u_0, u_1, ..., u_n, u_c]
 
         # Weighted centroid 
-        #xyz_c = np.sum(xyzs * weights) / sum(weights)
+        nnodes = len(self.independent_nodes)
+        
 
         # Weights, for now they're all 1/n (only relative scale matters, we normalize so the sum is 1)
         coeffs = np.tile(-np.eye(6), nnodes + 1) # This is <nnodes> identity matrices stacked one after another
-        coeffs[:-6:, :-6] *= -1.0/nnodes # All of them except the rightmost should have coeffs of -1/nnodes
+        coeffs[0:3, :-6] *= -1.0/nnodes # All of them except the rightmost should have coeffs of -1/nnodes
+
+        # Calculate weighted centroid of independent nodes
+        
+        xyzs = np.empty((nnodes, 3))
+        for i,node in enumerate(self.independent_nodes):
+            xyzs[i, 0] = node.X
+            xyzs[i, 1] = node.Y
+            xyzs[i, 2] = node.Z 
+
+        # Position of dependent node
+        xyz_dep = np.array([self.dependent_node.X, self.dependent_node.Y, self.dependent_node.Z]).reshape((1, 3))
+
+        # Average position of independent nodes 
+        xyz_c = np.sum(xyzs, axis=0) / nnodes
+
+        # Accumulate inertia tensor 
+        J = np.zeros((3,3)) # Inertia tensor 
+        for xyz in xyzs:
+            r_i = xyz - xyz_c 
+            w_i = 1.0 / nnodes 
+            J += w_i * (r_i@r_i * np.eye(3) - np.outer(r_i, r_i))
+
+        # Contribution from each independent node to the rotation of the dependent node is 
+        # sum(w_i inv(J) (r_i x u)
+        # Since we want coefficients on u, we write r_i as a cross product matrix 
+        # coeffs = sum(w_i inv(J) [r_i])
+        for i,node in enumerate(self.independent_nodes):
+            w_i = 1.0 / nnodes 
+            r_i = xyzs[i] - xyz_c
+            r_i_ss = np.array([[0.0, -r_i[2], r_i[1]], 
+                               [r_i[2], 0.0, -r_i[0]],
+                               [-r_i[1], r_i[0], 0.0]])
+            coeffs_i = w_i * np.linalg.solve(J, r_i_ss)
+
+            # Assign coefficients for this node to appropriate block of coefficient matrix 
+            coeffs[3:6, 6*i:6*i + 3] += coeffs_i
+            
 
         # This penalty stiffness (w.T * w) can be assembled like the stiffness for any regular element 
         penalty_stiffness = penalty_stiffness * (coeffs.T @ coeffs)
