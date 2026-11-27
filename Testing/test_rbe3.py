@@ -32,7 +32,7 @@ class Test_RBE2(unittest.TestCase):
         beams.def_support('N1', *([True]*6))
         beams.def_support('N4', *([True]*6))
 
-        beams.def_support('mid', *([True]*6)) # For now
+        # beams.def_support('mid', *([True]*6)) # For now
 
         # Define material and section 
         E = 2.0e9 
@@ -47,12 +47,16 @@ class Test_RBE2(unittest.TestCase):
         beams.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
         beams.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
 
+        # Create RBE3
+        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3'])
+
         # Add loads
         P = -1000
-        beams.add_node_load('N2', 'FZ', P)
-        beams.add_node_load('N3', 'FZ', P)
+        #beams.add_node_load('N2', 'FZ', P)
+        #beams.add_node_load('N3', 'FZ', P)
+        beams.add_node_load('mid', 'FZ', 2*P) # 2*P cause it'll split it in two and distribute 1*P to each node
 
-        beams.analyze()
+        beams.analyze(sparse=False)
 
         cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
 

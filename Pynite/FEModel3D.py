@@ -16,6 +16,7 @@ from Pynite.PhysMember import PhysMember
 from Pynite.Spring3D import Spring3D
 from Pynite.Quad3D import Quad3D
 from Pynite.Plate3D import Plate3D
+from Pynite.RBE3 import RBE3
 from Pynite.LoadCombo import LoadCombo
 from Pynite.Mesh import Mesh, RectangleMesh, AnnulusMesh, FrustrumMesh, CylinderMesh
 from Pynite.ShearWall import ShearWall
@@ -50,6 +51,7 @@ class FEModel3D:
         self.plates: dict[str, Plate3D] = {}           # A dictionary of the model's rectangular plates
         self.meshes: dict[str, Mesh] = {}              # A dictionary of the model's meshes
         self.shear_walls: dict[str, ShearWall] = {}    # A dictionary of the model's shear walls
+        self.rbe3s : Dict[str, RBE3] = {}              # A dictionary of the model's rbe3s  
         self.mats: dict[str, MatFoundation] = {}       # A dictionary of the model's mat foundations
         self.load_combos: dict[str, LoadCombo] = {}    # A dictionary of the model's load combinations
         self._D: dict[str, NDArray[float64]] = {}      # A dictionary of the model's nodal displacements by load combination
@@ -613,6 +615,13 @@ class FEModel3D:
 
         # Return the quad name
         return name
+
+    def add_rbe3(self, name:str, dependent_node:str, independent_nodes:Iterable[str]):
+        """
+        
+        """
+
+        self.rbe3s[name] = RBE3(self, name, self.nodes[dependent_node], [self.nodes[x] for x in independent_nodes])
 
     def add_rectangle_mesh(self, name: str, mesh_size: float, width: float, height: float, thickness: float, material_name: str, kx_mod: float = 1.0, ky_mod: float = 1.0, origin: list | tuple = (0, 0, 0), plane: str = 'XY', x_control: list | None = None, y_control: list | None = None, start_node: str | None = None, start_element: str | None = None, element_type: str = 'Quad') -> str:
         """Adds a rectangular mesh of elements to the model.
@@ -1786,6 +1795,30 @@ class FEModel3D:
             else:
                 # Add the plate block directly to the dense matrix.
                 self._add_dense_block(Ke, dofs, plate_Ke)
+
+        # Add stiffness terms for each RBE3 in the model
+        # Penalty stiffness of 1e6 times highest stiffness in the model
+        penalty_stiffness = 1e6 * (max(data) if (sparse == True) else K.max())
+        for rbe3 in self.rbe3s.values():
+            K_rbe = rbe3.K(penalty_stiffness)
+
+            nodes = rbe3.get_all_nodes()
+            ndofs = K_rbe.shape[0] # Size will vary based on number of dependent dofs
+
+            for a in range(ndofs):
+
+                m = nodes[a//6].ID * 6 + (a % 6) # a//b is integer division, so 5//6 is 0, 6//6 is 1 and so on
+
+                for b in range(ndofs):
+                    n = nodes[b//6].ID * 6 + (b % 6)
+
+                    if sparse:
+                        row.append(m)
+                        col.append(n)
+                        data.append(K_rbe[a, b])
+                    else:
+                        K[m, n] += K_rbe[a, b]
+
 
         if sparse:
             # Concatenate the per-element contributions into the vectors scipy expects.
