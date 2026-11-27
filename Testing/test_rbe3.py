@@ -33,6 +33,7 @@ class Test_RBE2(unittest.TestCase):
         # Fixed at the ends 
         beams.def_support('N1', *([True]*6))
         beams.def_support('N4', *([True]*6))
+        beams.def_support('mid', False, False, False, True, True, True)
         beams.def_support('mid_off', *([True]*6))
 
         # beams.def_support('mid', *([True]*6)) # For now
@@ -51,7 +52,7 @@ class Test_RBE2(unittest.TestCase):
         beams.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
 
         # Create RBE3
-        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
+        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3'])
 
         # Add loads
         P = -1000

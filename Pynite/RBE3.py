@@ -38,9 +38,21 @@ class RBE3:
         
 
         # Weights, for now they're all 1/n (only relative scale matters, we normalize so the sum is 1)
-        coeffs = np.tile(-np.eye(6), nnodes + 1) # This is <nnodes> identity matrices stacked one after another
-        coeffs[0:3, :-6] *= -1.0/nnodes # All of them except the rightmost should have coeffs of -1/nnodes
+        coeffs = np.zeros((6, 6*(nnodes + 1)))
+        I_3x3 = np.eye(3)
 
+        # Populate displacement part with 
+        # [-1/n, 0, 0, 0, 0, 0,    -1/n, 0, 0, 0, 0, 0, ...,  1, 0, 0, 0, 0, 0], 
+        # [0, -1/n, 0, 0, 0, 0,    0, -1/n, 0, 0, 0, 0, ...,  0, 1, 0, 0, 0, 0]
+        for i in range(nnodes):
+            coeffs[0:3, 6*i:6*i+3] = -1.0/nnodes * I_3x3
+
+        # The last block to the right gets a plain identity matrix
+        coeffs[0:3, -6:-3] = I_3x3
+
+        return penalty_stiffness * (coeffs.T @ coeffs) # Can return here if we're coupling displacements only
+
+    
         # Calculate weighted centroid of independent nodes
         
         xyzs = np.empty((nnodes, 3))
