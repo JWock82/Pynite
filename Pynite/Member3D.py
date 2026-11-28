@@ -1369,7 +1369,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Shear')
+        ax.set_ylabel(f'Shear ({Direction})')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -1679,7 +1679,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Moment')
+        ax.set_ylabel(f'Moment ({Direction})')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -1941,7 +1941,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Torsional Moment (Warping Torsion Not Included)')
+        ax.set_ylabel('Torsional Moment (Mx; Warping Torsion Not Included)')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -2176,7 +2176,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Axial Force')
+        ax.set_ylabel('Axial Force (Fx)')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -2495,7 +2495,7 @@ class Member3D:
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Deflection')
+        ax.set_ylabel(f'Deflection ({Direction})')
         ax.set_xlabel('Location')
         Member3D.__plt.show()
 
@@ -2690,7 +2690,7 @@ class Member3D:
         x, d_relative = self.rel_deflection_array(Direction, n_points, combo_name)
 
         Member3D.__plt.plot(x, d_relative)
-        Member3D.__plt.ylabel('Relative Deflection')
+        Member3D.__plt.ylabel(f'Relative Deflection ({Direction})')
         Member3D.__plt.xlabel('Location')
         Member3D.__plt.title('Member ' + self.name + '\n' + combo_name)
         Member3D.__plt.show()

@@ -353,7 +353,7 @@ class PhysMember(Member3D):
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Shear')
+        ax.set_ylabel(f'Shear ({Direction})')
         ax.set_xlabel('Location')
         PhysMember.__plt.show()
 
@@ -587,7 +587,7 @@ class PhysMember(Member3D):
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Moment')
+        ax.set_ylabel(f'Moment ({Direction})')
         ax.set_xlabel('Location')
         PhysMember.__plt.show()
 
@@ -814,7 +814,7 @@ class PhysMember(Member3D):
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Torque')
+        ax.set_ylabel('Torque (Mx; Warping Torsion Not Included)')
         ax.set_xlabel('Location')
         PhysMember.__plt.show()
 
@@ -1024,7 +1024,7 @@ class PhysMember(Member3D):
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Axial')
+        ax.set_ylabel('Axial (Fx)')
         ax.set_xlabel('Location')
         PhysMember.__plt.show()
 
@@ -1266,7 +1266,7 @@ class PhysMember(Member3D):
             ax.legend(fontsize='small')
             ax.set_title('Member ' + self.name + '\nEnvelope')
 
-        ax.set_ylabel('Deflection')
+        ax.set_ylabel(f'Deflection ({Direction})')
         ax.set_xlabel('Location')
         PhysMember.__plt.show()
 
