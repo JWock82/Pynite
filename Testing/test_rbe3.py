@@ -116,7 +116,7 @@ class Test_RBE2(unittest.TestCase):
 
         # Add loads
         P = -1000
-        beams.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in two and distribute 1*P to each node
+        beams.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
 
         beams.analyze(sparse=False)
 
