@@ -240,11 +240,11 @@ def test_AISC_benchmark_case2():
     # renderer.member_diagrams = 'Mz'
     # renderer.render_model()
 
-    column.members['M1'].plot_moment('Mz', 'Combo 4')
-    column.members['M1'].plot_moment('My', 'Combo 8')
+    # column.members['M1'].plot_moment('Mz', 'Combo 4')
+    # column.members['M1'].plot_moment('My', 'Combo 8')
     
-    column.members['M1'].plot_deflection('dy', 'Combo 4')
-    column.members['M1'].plot_deflection('dz', 'Combo 8')
+    # column.members['M1'].plot_deflection('dy', 'Combo 4')
+    # column.members['M1'].plot_deflection('dz', 'Combo 8')
 
     # Initialize lists to store calculated moments and deflections at the base and tip for each load combination
     Mz_base_calculated = []
