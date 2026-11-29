@@ -28,14 +28,14 @@ class Test_RBE2(unittest.TestCase):
         beams.add_node('N3', 2, 0, 0)
         beams.add_node('N4', 3, 0, 0)
 
-        beams.add_node('mid_off', 1.5, 1.0, 0) # Create an off-axis node because for now can't have colinear nodes as independent
+        # Create a third node becauase we can't have colinear nodes as independent. However it's on the load axis so doesn't affect equal distribution
+        # This node will be fixed so it's not singular
+        beams.add_node('mid_off', 1.5, 0, -1.0) 
 
         # Fixed at the ends 
         beams.def_support('N1', *([True]*6))
         beams.def_support('N4', *([True]*6))
         beams.def_support('mid_off', *([True]*6))
-
-        # beams.def_support('mid', *([True]*6)) # For now
 
         # Define material and section 
         E = 2.0e9 
@@ -55,9 +55,7 @@ class Test_RBE2(unittest.TestCase):
 
         # Add loads
         P = -1000
-        #beams.add_node_load('N2', 'FZ', P)
-        #beams.add_node_load('N3', 'FZ', P)
-        beams.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in two and distribute 1*P to each node
+        beams.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
 
         beams.analyze(sparse=False)
 
