@@ -67,9 +67,11 @@ class Test_RBE2(unittest.TestCase):
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
 
-    def test_rbe3_distributes_equal_on_cantilevers_3(self):
+    def test_rbe3_distributes_equal_on_cantilevers_3_centered(self):
         """
-        Three cantilevers from (0,0,0) -> (1,0,0) and (3,0,0)->(4,0,0) and (2,-2,0)->(2,-1,0) (fixed at (0,0,0) and (3,0,0) and (2,-2,0)
+        Three cantilevers from (0,0,0) -> (1,0,0) and 
+                               (3,0,0)->  (4,0,0) and 
+                               (2,-2,0)-> (2,-1,0)   (fixed at (0,0,0) and (3,0,0) and (2,-2,0)
         At (2,0,0), an RBE3 element connected to their tips
         The RBE3 element distributes a point load equally to the cantilevers without adding any stiffness
         
@@ -87,7 +89,7 @@ class Test_RBE2(unittest.TestCase):
         beams.add_node('N5', 2, -2, 0)
         beams.add_node('N6', 2, -1, 0)
 
-        beams.add_node('mid', 2.0, 0, 0)
+        beams.add_node('mid', 2, -1/3, 0) # Midpoint of N2, N3, N6
 
         # Fixed at the ends 
         beams.def_support('N1', *([True]*6))
