@@ -72,15 +72,14 @@ class Test_RBE2(unittest.TestCase):
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
 
         # Assert forces on the element are P for the independent nodes and 3*P for the reference node
-        rbe3 = model.rbe3s['RBE3']
         F = model.rbe3s['RBE3'].F()
 
         expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
         self.assertTrue(np.allclose(expected, F), f'Expected {expected}, got {F}')
 
         # Assert that the remaining reaction of P goes into the last node 
-        #nmid = model.nodes['mid_off']
-        #self.assertAlmostEqual(P, nmid.RxnFZ['Combo 1'])
+        nmid = model.nodes['mid_off']
+        self.assertAlmostEqual(-P, nmid.RxnFZ['Combo 1'])
         
 
     def test_rbe3_distributes_equal_on_cantilevers_3_centered(self):

@@ -1464,6 +1464,20 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
                         if node.support_RY: node.RxnMY[combo.name] += quad_F[22, 0]
                         if node.support_RZ: node.RxnMZ[combo.name] += quad_F[23, 0]
 
+                # Sum the RBE3 forces at the node
+                for rbe3 in model.rbe3s.values():
+                    rbe_nodes = rbe3.get_all_nodes()
+                    if node in rbe_nodes:
+                        i_node = rbe_nodes.index(node)
+                        rbe_F = rbe3.F()
+
+                        if node.support_DX: node.RxnFX[combo.name] += rbe_F[6*i_node + 0]
+                        if node.support_DY: node.RxnFY[combo.name] += rbe_F[6*i_node + 1]
+                        if node.support_DZ: node.RxnFZ[combo.name] += rbe_F[6*i_node + 2]
+                        if node.support_RX: node.RxnMX[combo.name] += rbe_F[6*i_node + 3]
+                        if node.support_RY: node.RxnMY[combo.name] += rbe_F[6*i_node + 4]
+                        if node.support_RZ: node.RxnMZ[combo.name] += rbe_F[6*i_node + 5]
+
                 # Sum the joint loads applied to the node
                 for load in node.NodeLoads:
 
