@@ -240,3 +240,77 @@ if __name__ == '__main__':
     test_different_mode_counts(3)
     test_lumped_vs_consistent_mass()
     test_simple_frame_modes()
+
+
+def _portal_frame():
+    """Fixed-base portal frame: two 4 m columns and an 8 m beam (kN, m, s; massless members)."""
+
+    model = FEModel3D()
+    model.add_material('Steel', 200e6, 77e6, 0.3, 1e-9)
+    model.add_section('S', 190e-4, 5500e-8, 16000e-8, 120e-8)
+    for name, x, y in [('B1', 0, 0), ('T1', 0, 4), ('B2', 8, 0), ('T2', 8, 4)]:
+        model.add_node(name, x, y, 0)
+    model.add_member('C1', 'B1', 'T1', 'Steel', 'S')
+    model.add_member('C2', 'B2', 'T2', 'Steel', 'S')
+    model.add_member('V', 'T1', 'T2', 'Steel', 'S')
+    for name in ('B1', 'B2'):
+        model.def_support(name, True, True, True, True, True, True)
+    model.add_load_combo('Mass', {'M': 1.0})
+    return model
+
+
+def _periods(model):
+    model.analyze_modal(num_modes=2, mass_combo_name='Mass', gravity=9.81, log=False)
+    return 1/np.array(model.frequencies)
+
+
+@pytest.mark.parametrize('load', ['uniform', 'partial', 'point'])
+def test_member_load_mass_matches_nodal_mass(load):
+    """Mass from loads on a member (L != 1) must split to the end nodes by the lever rule.
+
+    The reference model applies the same mass directly as nodal loads, which are lumped correctly.
+    """
+
+    # Member load and the equivalent end-node loads on the 8 m beam (i-node at x = 0)
+    if load == 'uniform':
+        P, x = 12.5*8, 4.0
+    elif load == 'partial':
+        P, x = 12.5*4, 5.0  # 12.5 kN/m from x1 = 3 m to x2 = 7 m
+    else:
+        P, x = 100.0, 2.0
+    P_i, P_j = P*(8 - x)/8, P*x/8
+
+    member_model = _portal_frame()
+    if load == 'uniform':
+        member_model.add_member_dist_load('V', 'FY', -12.5, -12.5, case='M')
+    elif load == 'partial':
+        member_model.add_member_dist_load('V', 'FY', -12.5, -12.5, 3, 7, case='M')
+    else:
+        member_model.add_member_pt_load('V', 'FY', -P, x, case='M')
+
+    nodal_model = _portal_frame()
+    nodal_model.add_node_load('T1', 'FY', -P_i, case='M')
+    nodal_model.add_node_load('T2', 'FY', -P_j, case='M')
+
+    T_member, T_nodal = _periods(member_model), _periods(nodal_model)
+
+    assert np.all(np.isfinite(T_member))
+    np.testing.assert_allclose(T_member, T_nodal, rtol=1e-6)
+
+
+def test_portal_frame_distributed_mass_periods():
+    """Portal frame with 100 kN (10.19 t) of mass on the beam.
+
+    Expected sway periods come from T = 2*pi*sqrt(m/k), with the lateral stiffness k of the same
+    frame from a static analysis (which does not use the mass matrix):
+    - out of plane: k = 2*3*E*Iy/h³ = 1031.2 kN/m -> T = 0.6247 s
+    - in plane: k = 6853.7 kN/m -> T = 0.2423 s
+    The mode in between (0.6219 s) is the frame's torsional mode.
+    """
+
+    model = _portal_frame()
+    model.add_member_dist_load('V', 'FY', -12.5, -12.5, case='M')
+    model.analyze_modal(num_modes=3, mass_combo_name='Mass', gravity=9.81, log=False)
+    T = 1/np.array(model.frequencies)
+
+    np.testing.assert_allclose(T[[0, 2]], [0.6247, 0.2423], rtol=1e-3)

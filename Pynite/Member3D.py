@@ -441,9 +441,9 @@ class Member3D:
         L = self.L()
         m = zeros((12, 12))
 
-        # Distribute half mass to each node's translational DOFs
-        # TODO: Distribute the mass based on distance from each load instead
-        i_node_mass = load_mass*(1 - x)/L
+        # Split the mass between the end nodes' translational DOFs by the lever rule, so the nodal
+        # masses add up to the load mass and share its center of gravity at `x`
+        i_node_mass = load_mass*(L - x)/L
         j_node_mass = load_mass*x/L
         m[0, 0] = i_node_mass   # FX i-node
         m[1, 1] = i_node_mass   # FY i-node
@@ -452,19 +452,8 @@ class Member3D:
         m[7, 7] = j_node_mass   # FY j-node
         m[8, 8] = j_node_mass   # FZ j-node
 
-        # Add rotational inertia for the mass
-        # Calculate the rotational inertia: I = m*x²
-        i_node_rot_inertia = i_node_mass*x**2
-        j_node_rot_inertia = j_node_mass*(L - x)**2
-
-        # Apply rotational inertia about the major and minor axes
-        # There is no rotational inertia about the torsional axis (zero lever arm)
-        # Any numerical instability from zeros in the torsional direction will be fixed by the global solver
-        m[4, 4] = i_node_rot_inertia    # RZ i-node
-        m[5, 5] = i_node_rot_inertia    # RZ i-node
-
-        m[10, 10] = j_node_rot_inertia    # RZ j-node
-        m[11, 11] = j_node_rot_inertia  # RZ j-node
+        # No rotational inertia is lumped at the nodes. The lever rule above already places the mass,
+        # and adding m*x² about each node would count the lever arm a second time.
 
         return m
 
