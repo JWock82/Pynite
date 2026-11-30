@@ -6,14 +6,14 @@ from Pynite import FEModel3D
 from Pynite.Node3D import Node3D
 
 class RBE3:
-    def __init__(self, model:FEModel3D, name:str, dependent_node:Node3D, independent_nodes:Iterable[Node3D]):
+    def __init__(self, model:FEModel3D, name:str, reference_node:Node3D, independent_nodes:Iterable[Node3D]):
         """
         
         """
 
         self.name:str = name
         self.ID : int | None = None 
-        self.dependent_node: Node3D = dependent_node
+        self.reference_node: Node3D = reference_node
         self.independent_nodes:List[Node3D] = list(independent_nodes)
         #self.weights:np.ndarray[float] = np.array(weights) if weights else None
 
@@ -95,8 +95,8 @@ class RBE3:
         # Average position of independent nodes 
         xyz_c = np.sum(xyzs, axis=0) / nnodes
 
-        #   Position of dependent node
-        xyz_ref = np.array([self.dependent_node.X, self.dependent_node.Y, self.dependent_node.Z])
+        #   Position of reference node
+        xyz_ref = np.array([self.reference_node.X, self.reference_node.Y, self.reference_node.Z])
 
         # Accumulate inertia tensor 
         J = np.zeros((3,3)) # Inertia tensor 
@@ -127,7 +127,7 @@ class RBE3:
         return K_el
 
     def get_all_nodes(self) -> List[Node3D]:
-        return [*self.independent_nodes, self.dependent_node]
+        return [*self.independent_nodes, self.reference_node]
 
     def F(self, combo_name:str='Combo 1'):
         """
