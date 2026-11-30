@@ -17,6 +17,8 @@ class RBE3:
         self.independent_nodes:List[Node3D] = list(independent_nodes)
         #self.weights:np.ndarray[float] = np.array(weights) if weights else None
 
+        self._stiffness = 0.0
+
     def K(self, penalty_stiffness):
         """
         
@@ -121,10 +123,37 @@ class RBE3:
 
         # This penalty stiffness (w.T * w) can be assembled like the stiffness for any regular element 
         K_el = penalty_stiffness * (coeffs.T @ coeffs)
+        self._stiffness = penalty_stiffness
         return K_el
 
     def get_all_nodes(self) -> List[Node3D]:
         return [*self.independent_nodes, self.dependent_node]
+
+    def F(self, combo_name:str='Combo 1'):
+        """
+        Returns the forces on the element 
+        """
+
+        return self.K(self._stiffness) @ self.D(combo_name)
+
+    def D(self, combo_name:str='Combo 1') -> np.ndarray[np.float64]:
+        """
+        Returns the global displacement vector for the given load combination
+        """
+
+        # Populate displacement vector
+        nodes = self.get_all_nodes()
+        u = np.zeros(6 * len(nodes))
+
+        for i,node in enumerate(nodes):
+            u[6*i + 0] = node.DX[combo_name]
+            u[6*i + 1] = node.DY[combo_name]
+            u[6*i + 2] = node.DZ[combo_name]
+            u[6*i + 3] = node.RX[combo_name]
+            u[6*i + 4] = node.RY[combo_name]
+            u[6*i + 5] = node.RZ[combo_name]
+
+        return u
 
     @staticmethod
     def _skew_symmetric(xyz:np.ndarray) -> np.ndarray:
