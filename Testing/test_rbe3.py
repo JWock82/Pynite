@@ -18,54 +18,60 @@ class Test_RBE2(unittest.TestCase):
         The RBE3 element distributes a point load equally to the two cantilevers without adding any stiffness
         
         """
-        beams = FEModel3D()
+        model = FEModel3D()
 
 
         # Add nodes
-        beams.add_node('N1', 0, 0, 0)
-        beams.add_node('N2', 1, 0, 0)
-        beams.add_node('mid', 1.5, 0, 0)
-        beams.add_node('N3', 2, 0, 0)
-        beams.add_node('N4', 3, 0, 0)
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
+        model.add_node('mid', 1.5, 0, 0)
+        model.add_node('N3', 2, 0, 0)
+        model.add_node('N4', 3, 0, 0)
 
         # Create a third node becauase we can't have colinear nodes as independent. However it's on the load axis so doesn't affect equal distribution
         # This node will be fixed so it's not singular
-        beams.add_node('mid_off', 1.5, 0, -1.0) 
+        model.add_node('mid_off', 1.5, 0, -1.0) 
 
         # Fixed at the ends 
-        beams.def_support('N1', *([True]*6))
-        beams.def_support('N4', *([True]*6))
-        beams.def_support('mid_off', *([True]*6))
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('mid_off', *([True]*6))
 
         # Define material and section 
         E = 2.0e9 
-        beams.add_material('Steel', E, 8e7, 0.3, 0.0)
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
 
         # Define section
         A = 0.1*0.1
         I = 1/12 * 0.1 * 0.1**3
-        beams.add_section('Sec', A, I, I, I)
+        model.add_section('Sec', A, I, I, I)
 
         # Create members
-        beams.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
-        beams.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
 
         # Create RBE3
-        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
 
         # Add loads
         P = -1000
-        beams.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
+        model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
 
-        beams.analyze(sparse=False)
+        model.analyze(sparse=False)
 
         cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
 
-        n2 = beams.nodes['N2']
-        n3 = beams.nodes['N3']
+        # Assert that the beams get PL³/3EI as tip displacement
+        n2 = model.nodes['N2']
+        n3 = model.nodes['N3']
 
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
+
+        # Assert that the remaining reaction of P goes into the last node 
+        nmid = model.nodes['mid_off']
+        self.assertAlmostEqual(P, nmid.RxnFZ['Combo 1'])
+        
 
     def test_rbe3_distributes_equal_on_cantilevers_3_centered(self):
         """
@@ -76,54 +82,54 @@ class Test_RBE2(unittest.TestCase):
         The RBE3 element distributes a point load equally to the cantilevers without adding any stiffness
         
         """
-        beams = FEModel3D()
+        model = FEModel3D()
 
 
         # Add nodes
-        beams.add_node('N1', 0, 0, 0)
-        beams.add_node('N2', 1, 0, 0)
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
 
-        beams.add_node('N3', 3, 0, 0)
-        beams.add_node('N4', 4, 0, 0)
+        model.add_node('N3', 3, 0, 0)
+        model.add_node('N4', 4, 0, 0)
 
-        beams.add_node('N5', 2, -2, 0)
-        beams.add_node('N6', 2, -1, 0)
+        model.add_node('N5', 2, -2, 0)
+        model.add_node('N6', 2, -1, 0)
 
-        beams.add_node('mid', 2, -1/3, 0) # Midpoint of N2, N3, N6
+        model.add_node('mid', 2, -1/3, 0) # Midpoint of N2, N3, N6
 
         # Fixed at the ends 
-        beams.def_support('N1', *([True]*6))
-        beams.def_support('N4', *([True]*6))
-        beams.def_support('N5', *([True]*6))
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('N5', *([True]*6))
 
         # Define material and section 
         E = 2.0e9 
-        beams.add_material('Steel', E, 8e7, 0.3, 0.0)
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
 
         # Define section
         A = 0.1*0.1
         I = 1/12 * 0.1 * 0.1**3
-        beams.add_section('Sec', A, I, I, I)
+        model.add_section('Sec', A, I, I, I)
 
         # Create members
-        beams.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
-        beams.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
-        beams.add_member('M3', 'N5', 'N6', 'Steel', 'Sec')
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+        model.add_member('M3', 'N5', 'N6', 'Steel', 'Sec')
 
         # Create RBE3
-        beams.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'N6'])
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'N6'])
 
         # Add loads
         P = -1000
-        beams.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
+        model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
 
-        beams.analyze(sparse=False)
+        model.analyze(sparse=False)
 
         cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
 
-        n2 = beams.nodes['N2']
-        n3 = beams.nodes['N3']
-        n6 = beams.nodes['N6']
+        n2 = model.nodes['N2']
+        n3 = model.nodes['N3']
+        n6 = model.nodes['N6']
 
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
