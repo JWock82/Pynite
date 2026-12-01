@@ -140,7 +140,6 @@ class Test_RBE2(unittest.TestCase):
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(-cantilever_displacement, n3.DZ['Combo 1'])
        
-
     def test_rbe3_distributes_equal_on_three_cantilevers_centered(self):
         """
         Three cantilevers from (0,0,0) -> (1,0,0) and 
@@ -191,7 +190,7 @@ class Test_RBE2(unittest.TestCase):
         P = -1000
         model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
 
-        model.analyze(sparse=False)
+        model.analyze()
 
         cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
 
@@ -208,4 +207,65 @@ class Test_RBE2(unittest.TestCase):
 
         expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
         self.assertTrue(np.allclose(expected, F, atol=1e-4), f'Expected {expected}, got {F}')
+
+    def test_rbe3_soft_boundary_condition_on_grid(self):
+        """
+        3x3 grid of nodes, beams fan out from center
+        An extra node is placed at the center connected to the 3x3 by an RBE3 and fixed 
+        Force applied to the center applied through a column 
+        The grid does deform internally but does not translate as a rigid body
+        
+        """
+        model = FEModel3D()
+
+        # Define material and section 
+        E = 2.0e9 
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Add nodes
+        for x in (0, 1, 2):
+            for y in (0, 1, 2):
+                model.add_node(f'N{x}{y}', x, y, 0)
+
+        # Add members, fan out from center
+        for node in model.nodes.values():
+            if node.name != 'N11':
+                model.add_member(None, node.name, 'N11', 'Steel', 'Sec')
+
+        # Add column
+        model.add_node('N111', 1, 1, 1)
+        model.add_member('col', 'N11', 'N111', 'Steel', 'Sec')
+
+        # Reference node coincident with the center and fixed
+        model.add_node('ref', 1, 1, -1)
+        model.def_support('ref', *([True]*6))        
+
+        # Create RBE3
+        grid_node_names = [f'N{x}{y}' for x in [0,1,2] for y in [0,1,2]]
+        model.add_rbe3('RBE3', 'ref', grid_node_names)
+
+        # Add load to the top of the column
+        P = -10000
+        model.add_node_load('N111', 'FZ', P) 
+        model.add_node_load('N111', 'FX', 0.1*P) # Some sideways too for good measure
+
+        model.analyze()
+        
+        grid_nodes = [model.nodes[n] for n in grid_node_names]
+
+        # Assert that average (sum) nodal displacements is zero
+        sum_uz = sum(n.DZ['Combo 1'] for n in grid_nodes)
+
+        self.assertAlmostEqual(0.0, sum_uz)
+
+        # However, assert that no individual nodal displacement is zero
+        for node in grid_nodes:
+            self.assertNotAlmostEqual(0.0, node.DZ['Combo 1'])
+
+
+
 

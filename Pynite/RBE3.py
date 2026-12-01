@@ -22,6 +22,7 @@ class RBE3:
     def set_penalty_stiffness_if_undefined(self, penalty_stiffness):
         """
         If a penalty stiffness is not yet defined for this element, sets it to the provided value. 
+        Does nothing if the penalty stiffness has been set previously. 
 
         :param penalty_stiffness: A penalty stiffness for this element. For the element to work as intended, 
                                   this stiffness must be higher than surrounding stiffnesses. 
