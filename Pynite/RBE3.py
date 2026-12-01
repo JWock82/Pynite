@@ -6,16 +6,22 @@ from Pynite import FEModel3D
 from Pynite.Node3D import Node3D
 
 class RBE3:
+    """
+    RBE3 element 
+
+    This element couples the displacement and rotation of a reference node to the displacements of a set of 
+    independent nodes without adding extra stiffness. 
+    This is done using a penalty stiffness, so the constraint equation is enforced only approximately. 
+    """
+    
     def __init__(self, model:FEModel3D, name:str, reference_node:Node3D, independent_nodes:Iterable[Node3D]):
-        """
-        
-        """
 
         self.name:str = name
         self.ID : int | None = None 
         self.reference_node: Node3D = reference_node
         self.independent_nodes:List[Node3D] = list(independent_nodes)
-        #self.weights:np.ndarray[float] = np.array(weights) if weights else None
+
+        self._include_rotation = True # If true, rotation of the reference node is coupled to displacements of the independent nodes. Otherwise, reference node acts as a moment hinge.
 
         self._stiffness:float = 0.0
 
@@ -35,68 +41,14 @@ class RBE3:
 
     def K(self):
         """
-        
+        Returns a stiffness matrix for this element. 
+
+        The stiffness matrix enforces constraint equations using a penalty stiffness, which must be set beforehand by set_penalty_stiffness_if_undefined. 
         """
 
+        nnodes = len(self.independent_nodes)
 
-        # Translation u_c and small rotation θ that minimizes 
-        # sum(w_i * |u_i - (u_c + θ × r_i)|² ) where r_i is a vector from xyz_c to node 
-
-        # For displacement dofs: 
-        # The constraint equation is, with w_i normalized such that sum(w_i) = 1.0 
-        # u_c = sum(w_i * u_i), or 
-        # sum(w_i * u_i) - u_c = 0.0, or 
-        # [w_0 w_1 ... w_n, -1.0].T * [u_0, u_1, ..., u_n, u_c]
-        # u_i is a scalar translation component, so there are three equations like the one above for translations, so we do 
-
-        """
-        [[w_0  0  0  0  0  0  w_1  0  0  ... w_n  0  0  0  0  0  -1.0  0  0  0  0  0]  [ u_0x ]     [ 0 ]
-         [0  w_0  0  0  0  0  0  w_1  0  ... 0  w_n  0  0  0  0  0  -1.0  0  0  0  0]  [ u_0y ]     [ 0 ]
-         [0  0  w_0  0  0  0  0  0  w_1  ... 0  0  w_n  0  0  0  0  0  -1.0  0  0  0]  [ u_0z ]  =  [ 0 ]
-                                                                                       [ θ_0x ]     [ 0 ]
-               - here goes rotation coefficients -                                     [ θ_0y ]     [ 0 ]
-                                                                                    ]] [ θ_0z ]     [ 0 ]
-                                                                                       [ u_1x ]
-                                                                                        ...
-                                                                                       [ u_cx ]
-                                                                                       [ u_cy ]
-                                                                                       [ u_cz ]
-                                                                                       [ θ_cx ]
-                                                                                       [ θ_cy ]
-                                                                                       [ θ_cz ]
-        """
-
-        """
-        I.e the contribution of u_i to u_c is w_i*u_i (all weights are w_i = 1/n)
-
-        The contribution of u_i to θ_c is w_i inv(J) (r_i x u_i), or 
-        w_i inv(J) [r_ix]  where r_ix is a cross product matrix of r_i and J = sum(|r_i|²*I - outer(r_i, r_i))
-
-        Here u_i is the translation vector, meaning that w_i inv(J) [r_ix] is a 3x3 matrix that adds onto the coefficients for displacements 
-        """
-
-        include_rot = True
-
-        # Weighted centroid 
-        nnodes = len(self.independent_nodes)        
-
-        # Weights, for now they're all 1/n (only relative scale matters, we normalize so the sum is 1)
-        coeffs = np.zeros((6, 6*(nnodes + 1)))
-        I_3x3 = np.eye(3)
-        w_i = 1.0 / nnodes # Common weight for all nodes
-
-        # Populate displacement part with 
-        # [1/n, 0, 0, 0, 0, 0,   -1/n, 0, 0, 0, 0, 0, ...,  -1, 0, 0, 0, 0, 0], 
-        # [0, 1/n, 0, 0, 0, 0,    0, 1/n, 0, 0, 0, 0, ...,  0, -1, 0, 0, 0, 0]
-        for i in range(nnodes):
-            coeffs[0:3, 6*i:6*i+3] = w_i * I_3x3
-
-        # The last two blocks to the right gets a plain (negative) identity matrix
-        coeffs[0:3, -6:-3] = -I_3x3
-        if include_rot:
-            coeffs[3:6, -3:]   = -I_3x3
-            
-        # Calculate weighted centroid of independent nodes        
+        # Store positions of independent nodes
         xyzs = np.empty((nnodes, 3))
         for i,node in enumerate(self.independent_nodes):
             xyzs[i, 0] = node.X
@@ -106,32 +58,61 @@ class RBE3:
         # Average position of independent nodes 
         xyz_c = np.sum(xyzs, axis=0) / nnodes
 
-        #   Position of reference node
+        # Position of reference node
         xyz_ref = np.array([self.reference_node.X, self.reference_node.Y, self.reference_node.Z])
 
-        # Accumulate inertia tensor 
-        J = np.zeros((3,3)) # Inertia tensor 
+        # Weights, for now they're all 1/n
+        w_i = 1.0 / nnodes # Common weight for all nodes
+
+        # Populate coefficient matrix. This has 6 columns per node including the reference node, 3 or 6 rows depending on whether we couple rotation or not
+        if self._include_rotation:
+            coeffs = np.zeros((6, 6*(nnodes + 1)))
+        else:
+            coeffs = np.zeros((3, 6*(nnodes + 1)))
+
+        I_3x3 = np.eye(3)
+
+        # Populate coefficient matrix with translation-translation parts. These are         
+        # [w_1, 0, 0, 0, 0, 0,    w_2, 0, 0, 0, 0, 0, ...,  -1, 0, 0, 0, 0, 0], 
+        # [0, w_1, 0, 0, 0, 0,    0, w_2, 0, 0, 0, 0, ...,  0, -1, 0, 0, 0, 0], 
+        # [0, 0, w_1, 0, 0, 0,    0, 0, w_2, 0, 0, 0, ...,  0, 0, -1, 0, 0, 0]
+        # Because (considering translations only) we have sum(w_i * u_i) = u_ref => sum(w_i * u_i) - u_ref = 0.0
+        for i in range(nnodes):
+            coeffs[0:3, 6*i:6*i+3] = w_i * I_3x3
+
+        # Last block is a plain negative identity matrix (these are the coefficients for u_ref)
+        coeffs[0:3, -6:-3] = -I_3x3
+
+        # If the reference node coincides with the independent node centroid and we are not coupling rotatinos, we are actually finished. Stiffness is k * C.T @ C 
+        if not self._include_rotation and np.allclose(xyz_c, xyz_ref):
+            K_el = self._stiffness * (coeffs.T @ coeffs)
+            return K_el
+
+        # Accumulate inertia tensor of the independent node arrangement
+        J = np.zeros((3,3)) 
         for xyz in xyzs:
             r_i = xyz - xyz_c 
-            J += w_i * (r_i@r_i * np.eye(3) - np.outer(r_i, r_i))
+            J += w_i * (r_i@r_i * I_3x3 - np.outer(r_i, r_i))
 
-        # Create cross product matrix for arm between xyz_c and xyc_dep 
+        # If the reference node is offset from the centroid, there are additional coupling terms on the (w_i * I_3x3) blocks 
+        # because the reference node gets an extra displacement that is (centroid rotation x (xyz_ref - xyz_c)) 
         r_ref_x = self._skew_symmetric(xyz_ref - xyz_c)
-
-        # Contribution from each independent node to the rotation of the dependent node is 
-        # sum(w_i inv(J) (r_i x u)
-        # Since we want coefficients on u, we write r_i as a cross product matrix 
-        # coeffs = sum(w_i inv(J) [r_i])
         for i,xyz in enumerate(xyzs):
             r_i = xyz - xyz_c
             r_i_ss = self._skew_symmetric(r_i)
 
-            invJ_ri_x = np.linalg.solve(J, r_i_ss)
-
-            # Assign coefficients for this node to appropriate block of coefficient matrix 
+            invJ_ri_x = np.linalg.solve(J, r_i_ss)            
             coeffs[0:3, 6*i:6*i + 3] -= w_i * (r_ref_x @ invJ_ri_x)
-            coeffs[3:6, 6*i:6*i + 3] = w_i * invJ_ri_x
 
+            # In addition, if we are coupling rotation of the reference node to displacements of the independent nodes, the blocks on the lower three rows are 
+            # w_i * inv(J) * [r_i x]
+            if self._include_rotation:
+                coeffs[3:6, 6*i:6*i + 3] =  w_i * invJ_ri_x
+
+        # Also on the last rows there is -I_3x3 on the entries for theta_ref
+        if self._include_rotation:
+            coeffs[3:6, -3:] = -I_3x3
+        
         # This penalty stiffness (w.T * w) can be assembled like the stiffness for any regular element 
         K_el = self._stiffness * (coeffs.T @ coeffs)
         return K_el
