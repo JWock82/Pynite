@@ -17,9 +17,22 @@ class RBE3:
         self.independent_nodes:List[Node3D] = list(independent_nodes)
         #self.weights:np.ndarray[float] = np.array(weights) if weights else None
 
-        self._stiffness = 0.0
+        self._stiffness:float = 0.0
 
-    def K(self, penalty_stiffness):
+    def set_penalty_stiffness_if_undefined(self, penalty_stiffness):
+        """
+        If a penalty stiffness is not yet defined for this element, sets it to the provided value. 
+
+        :param penalty_stiffness: A penalty stiffness for this element. For the element to work as intended, 
+                                  this stiffness must be higher than surrounding stiffnesses. 
+                                  A suggested value is 1e6 times the highest pre-existing stiffness in the model.
+                                  This value must be positive. 
+        :type penalty_stiffness: float 
+        """
+        if self._stiffness <= 0.0 and penalty_stiffness >= 0.0:
+            self._stiffness = penalty_stiffness
+
+    def K(self):
         """
         
         """
@@ -81,9 +94,6 @@ class RBE3:
         coeffs[0:3, -6:-3] = -I_3x3
         if include_rot:
             coeffs[3:6, -3:]   = -I_3x3
-
-        if not include_rot:
-            return penalty_stiffness * (coeffs.T @ coeffs) # Can return here if we're coupling displacements only
             
         # Calculate weighted centroid of independent nodes        
         xyzs = np.empty((nnodes, 3))
@@ -122,8 +132,7 @@ class RBE3:
             coeffs[3:6, 6*i:6*i + 3] = w_i * invJ_ri_x
 
         # This penalty stiffness (w.T * w) can be assembled like the stiffness for any regular element 
-        K_el = penalty_stiffness * (coeffs.T @ coeffs)
-        self._stiffness = penalty_stiffness
+        K_el = self._stiffness * (coeffs.T @ coeffs)
         return K_el
 
     def get_all_nodes(self) -> List[Node3D]:
@@ -134,7 +143,7 @@ class RBE3:
         Returns the forces on the element 
         """
 
-        return self.K(self._stiffness) @ self.D(combo_name)
+        return self.K() @ self.D(combo_name)
 
     def D(self, combo_name:str='Combo 1') -> np.ndarray[np.float64]:
         """

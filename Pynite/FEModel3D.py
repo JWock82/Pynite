@@ -1814,9 +1814,11 @@ class FEModel3D:
 
         # Add stiffness terms for each RBE3 in the model
         # Penalty stiffness of 1e6 times highest stiffness in the model
-        penalty_stiffness = 1e6 * (max(data) if (sparse == True) else K.max())
+        penalty_stiffness = 1e6 * (max(data) if sparse else np.diag(K).max())
+
         for rbe3 in self.rbe3s.values():
-            K_rbe = rbe3.K(penalty_stiffness)
+            rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
+            K_rbe = rbe3.K()
 
             nodes = rbe3.get_all_nodes()
             ndofs = K_rbe.shape[0] # Size will vary based on number of dependent dofs
