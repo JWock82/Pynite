@@ -80,9 +80,68 @@ class Test_RBE2(unittest.TestCase):
         # Assert that the remaining reaction of P goes into the last node 
         nmid = model.nodes['mid_off']
         self.assertAlmostEqual(-P, nmid.RxnFZ['Combo 1'])
-        
 
-    def test_rbe3_distributes_equal_on_cantilevers_3_centered(self):
+    def test_rbe3_distributes_moment_to_force_pair_on_two_cantilevers(self):
+        """
+        Symmetric model
+        Two cantilevers from (0,0,0) -> (1,0,0) and (2,0,0)->(3,0,0) fixed at (0,0,0) and (3,0,0) 
+        In the middle of their tips at (1.5,0,0), an RBE3 element connected to their tips
+        The RBE3 element turns an applied moment at the reference node into a force pair on the beam tips
+        
+        """
+        model = FEModel3D()
+
+
+        # Add nodes
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
+        model.add_node('mid', 1.5, 0, 0)
+        model.add_node('N3', 2, 0, 0)
+        model.add_node('N4', 3, 0, 0)
+
+        # Create a third node becauase we can't have colinear nodes as independent. However it's on the moment axis so doesn't affect equal distribution
+        # This node will be fixed so it's not singular
+        model.add_node('mid_off', 1.5, 2, 0) 
+
+        # Fixed at the ends 
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('mid_off', *([True]*6))
+
+        # Define material and section 
+        E = 2.0e9 
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create members
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+
+        # Create RBE3
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
+
+        # Add loads
+        M = 1000
+        model.add_node_load('mid', 'MY', M)
+
+        model.analyze(sparse=False)
+
+        P = 0.5 * M / 0.5 # 0.5 because there are two beams, then 0.5 again because it's the moment arm arm from the mid node to the beam tips
+        cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
+
+        # Assert that the beams get PL³/3EI as tip displacement
+        n2 = model.nodes['N2']
+        n3 = model.nodes['N3']
+
+        self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
+        self.assertAlmostEqual(-cantilever_displacement, n3.DZ['Combo 1'])
+       
+
+    def test_rbe3_distributes_equal_on_three_cantilevers_centered(self):
         """
         Three cantilevers from (0,0,0) -> (1,0,0) and 
                                (3,0,0)->  (4,0,0) and 
@@ -143,4 +202,10 @@ class Test_RBE2(unittest.TestCase):
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n6.DZ['Combo 1'])
+
+        # Assert forces on the element are P for the independent nodes and 3*P for the reference node
+        F = model.rbe3s['RBE3'].F()
+
+        expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
+        self.assertTrue(np.allclose(expected, F, atol=1e-4), f'Expected {expected}, got {F}')
 

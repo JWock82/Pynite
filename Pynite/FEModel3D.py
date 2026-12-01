@@ -618,8 +618,24 @@ class FEModel3D:
 
     def add_rbe3(self, name:str, reference_node:str, independent_nodes:Iterable[str]):
         """
-        
+        Adds an RBE3 element to the model. This element makes the reference node displace and rotate 
+        as a weighted average of the independent nodes. Forces and moments applied to the reference node 
+        are automatically distributed to the independent nodes. 
+
+        There must be at least three independent nodes which must not be colinear, as the group of 
+        independent nodes must have moments about all three axes. 
+
+        :param name: A unique user-defined name for the RBE3. If None or "", a name will
+                     be automatically assigned.
+        :type name: str
+        :param reference_node: The name of the reference (dependent) node.
+        :type reference_node: str
+        :param independent_nodes: An iterable of names of independent nodes
+        :type reference_node: Iterable[str]
         """
+
+        if not name:
+            name = self.unique_name(self.rbe3s, 'RBE3_')
 
         self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes])
 
