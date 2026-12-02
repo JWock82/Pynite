@@ -644,6 +644,8 @@ class FEModel3D:
 
         self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes], do_couple_rotations)
 
+        return name
+
     def add_rectangle_mesh(self, name: str, mesh_size: float, width: float, height: float, thickness: float, material_name: str, kx_mod: float = 1.0, ky_mod: float = 1.0, origin: list | tuple = (0, 0, 0), plane: str = 'XY', x_control: list | None = None, y_control: list | None = None, start_node: str | None = None, start_element: str | None = None, element_type: str = 'Quad') -> str:
         """Adds a rectangular mesh of elements to the model.
 
