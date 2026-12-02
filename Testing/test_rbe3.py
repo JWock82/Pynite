@@ -181,6 +181,73 @@ class Test_RBE2(unittest.TestCase):
         # Expected rotation contributions are 0.5*DZ/0.5 (weight 0.5, arm 0.5) = DZ per node, right node N3 contributes negatively, left node N2 positively
         expected_rotation = n2.DZ['Combo 1'] - n3.DZ['Combo 1']
         self.assertAlmostEqual(expected_rotation, ref_node.RY['Combo 1'])
+
+    def test_rbe3_distributes_moment_to_force_pair_on_two_cantilevers_offaxis(self):
+        """
+        Two cantilevers from (0,0,0) -> (2,0,0) and (3,0,0)->(5,0,0) fixed at (0,0,0) and (5,0,0) 
+        Between their tips but not centered, at (2.33,0,0), an RBE3 element connected to their tips
+        The RBE3 element turns an applied moment at the reference node into a force pair on the beam tips
+
+        Like the one above but not symmetric and beam lengths aren't 1 and so on
+        
+        """
+        model = FEModel3D()
+
+
+        # Add nodes
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 2, 0, 0)
+        model.add_node('mid', 2.33, 0, 0)
+        model.add_node('N3', 3, 0, 0)
+        model.add_node('N4', 5, 0, 0)
+
+        # Create a third node becauase we can't have colinear nodes as independent. However it's on the moment axis so doesn't affect equal distribution
+        # This node will be fixed so it's not singular
+        model.add_node('mid_off', 2.33, 2, 0) 
+
+        # Fixed at the ends 
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('mid_off', *([True]*6))
+
+        # Define material and section 
+        E = 2.0e9 
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create members
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+
+        # Create RBE3
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'], True)
+
+        # Add loads
+        M = 1100
+        model.add_node_load('mid', 'MY', M)
+
+        model.analyze(sparse=False)
+
+        # Use vertical reactions at n1, n4 to determine tip loads on the beams
+        n1 = model.nodes['N1']
+        n4 = model.nodes['N4']
+
+        tip_load_left = - n1.RxnFZ['Combo 1'] # Tip loads are negative of reaction forces
+        tip_load_right = - n4.RxnFZ['Combo 1']
+
+        # Tip loads should be equal and opposite since there is no net force in z 
+        self.assertAlmostEqual(1.0, tip_load_left/-tip_load_right, places=6) # compare 1.0 to a/b since "places" is a better measurement near 1.0
+
+        # Tip moments about reference node should add up to M=1100
+        moment_arm_left = 0.33
+        moment_arm_right = 1.0 - 0.33 
+
+        resultant_moment = moment_arm_left * tip_load_left - moment_arm_right * tip_load_right
+        self.assertAlmostEqual(1.0, M/resultant_moment, places=6) # compare 1.0 to a/b since "places" is a better measurement near 1.0
        
     def test_rbe3_distributes_equal_on_three_cantilevers_centered(self):
         """
