@@ -164,7 +164,7 @@ class Test_RBE2(unittest.TestCase):
 
         model.analyze(sparse=False)
 
-        P = 0.5 * M / 0.5 # 0.5 because there are two beams, then 0.5 again because it's the moment arm arm from the mid node to the beam tips
+        P = 0.5 * M / 0.5 # 0.5 because there are two beams, then 0.5 again because it's the moment arm from the mid node to the beam tips
         cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
 
         # Assert that the beams get PL³/3EI as tip displacement
@@ -173,6 +173,14 @@ class Test_RBE2(unittest.TestCase):
 
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(-cantilever_displacement, n3.DZ['Combo 1'])
+
+        # Assert that the RBE3 gets zero displacement but nonzero rotation
+        ref_node = model.nodes['mid']
+        self.assertTrue(np.allclose(0.0, self._get_displacement(ref_node)), f'Expected zeros, got {self._get_displacement(ref_node)}')
+
+        # Expected rotation contributions are 0.5*DZ/0.5 (weight 0.5, arm 0.5) = DZ per node, right node N3 contributes negatively, left node N2 positively
+        expected_rotation = n2.DZ['Combo 1'] - n3.DZ['Combo 1']
+        self.assertAlmostEqual(expected_rotation, ref_node.RY['Combo 1'])
        
     def test_rbe3_distributes_equal_on_three_cantilevers_centered(self):
         """
