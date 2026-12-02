@@ -77,13 +77,15 @@ class RBE3:
         # [0, w_1, 0, 0, 0, 0,    0, w_2, 0, 0, 0, 0, ...,  0, -1, 0, 0, 0, 0], 
         # [0, 0, w_1, 0, 0, 0,    0, 0, w_2, 0, 0, 0, ...,  0, 0, -1, 0, 0, 0]
         # Because (considering translations only) we have sum(w_i * u_i) = u_ref => sum(w_i * u_i) - u_ref = 0.0
+        # These are all we need if (1) we are not coupling rotations and (2) reference node coincides with the centroid
         for i in range(nnodes):
             coeffs[0:3, 6*i:6*i+3] = w_i * I_3x3
 
         # Last block is a plain negative identity matrix (these are the coefficients for u_ref)
         coeffs[0:3, -6:-3] = -I_3x3
 
-        # If the reference node coincides with the independent node centroid and we are not coupling rotatinos, we are actually finished. Stiffness is k * C.T @ C 
+        # If the reference node coincides with the independent node centroid and we are not coupling 
+        # rotatinos, we are actually finished. Stiffness is k * C.T @ C 
         if not self._include_rotation and np.allclose(xyz_c, xyz_ref):
             K_el = self._stiffness * (coeffs.T @ coeffs)
             return K_el
@@ -96,28 +98,32 @@ class RBE3:
 
         # If the reference node is offset from the centroid, there are additional coupling terms on the (w_i * I_3x3) blocks 
         # because the reference node gets an extra displacement that is (centroid rotation x (xyz_ref - xyz_c)) 
+        # Skew symmetric matrices [r×] are used do cross products with the coefficient matrix
         r_ref_x = self._skew_symmetric(xyz_ref - xyz_c)
         for i,xyz in enumerate(xyzs):
-            r_i = xyz - xyz_c
-            r_i_ss = self._skew_symmetric(r_i)
+            ri_x = self._skew_symmetric(xyz - xyz_c)
 
-            invJ_ri_x = np.linalg.solve(J, r_i_ss)            
+            invJ_ri_x = np.linalg.solve(J, ri_x)
+
             coeffs[0:3, 6*i:6*i + 3] -= w_i * (r_ref_x @ invJ_ri_x)
 
-            # In addition, if we are coupling rotation of the reference node to displacements of the independent nodes, the blocks on the lower three rows are 
-            # w_i * inv(J) * [r_i x]
+            # In addition, if we are coupling rotation of the reference node to displacements 
+            # of the independent nodes, the blocks on the lower three rows are w_i * inv(J) * [r_i x]
             if self._include_rotation:
                 coeffs[3:6, 6*i:6*i + 3] =  w_i * invJ_ri_x
 
-        # Also on the last rows there is -I_3x3 on the entries for theta_ref
+        # If we're coupling rotations, there is -I_3x3 on the entries for theta_ref
         if self._include_rotation:
             coeffs[3:6, -3:] = -I_3x3
         
-        # This penalty stiffness (w.T * w) can be assembled like the stiffness for any regular element 
+        # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for any regular element 
         K_el = self._stiffness * (coeffs.T @ coeffs)
         return K_el
 
     def get_all_nodes(self) -> List[Node3D]:
+        """
+        Returns a list with the independent nodes as well as the reference node. Reference node comes last. 
+        """
         return [*self.independent_nodes, self.reference_node]
 
     def F(self, combo_name:str='Combo 1'):
@@ -148,6 +154,7 @@ class RBE3:
 
     @staticmethod
     def _skew_symmetric(xyz:np.ndarray) -> np.ndarray:
+        # Returns a skew-symmetric matrix A such that A*v is the cross product xyz × v
         return np.array([[0.0, -xyz[2], xyz[1]], 
                         [xyz[2], 0.0, -xyz[0]],
                         [-xyz[1], xyz[0], 0.0]])
