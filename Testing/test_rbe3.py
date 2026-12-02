@@ -7,7 +7,7 @@ import numpy as np
 from Pynite import FEModel3D
 from Pynite.Node3D import Node3D
 
-class Test_RBE2(unittest.TestCase):
+class Test_RBE3(unittest.TestCase):
     def setUp(self):
         pass
 
