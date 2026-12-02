@@ -5,6 +5,7 @@ import unittest
 import numpy as np 
 
 from Pynite import FEModel3D
+from Pynite.Node3D import Node3D
 
 class Test_RBE2(unittest.TestCase):
     def setUp(self):
@@ -81,11 +82,21 @@ class Test_RBE2(unittest.TestCase):
 
         model.analyze(sparse=False)
 
-        cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
-
-        # Assert that the beams get PL³/3EI as tip displacement
+        # Assert that the reference node gets the average displacement of the outer nodes
         n2 = model.nodes['N2']
         n3 = model.nodes['N3']
+        
+        ref_node = model.nodes['mid']
+
+        ref_disp = self._get_displacement(ref_node)
+        n2_disp = self._get_displacement(n2)
+        n3_disp = self._get_displacement(n3)
+
+        self.assertTrue(np.allclose(ref_disp, (n2_disp + n3_disp) / len(model.rbe3s['RBE3'].independent_nodes)))
+
+
+        # Assert that the beams get PL³/3EI as tip displacement
+        cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
 
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
@@ -145,7 +156,7 @@ class Test_RBE2(unittest.TestCase):
         model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
 
         # Create RBE3
-        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'], True)
 
         # Add loads
         M = 1000
@@ -289,6 +300,9 @@ class Test_RBE2(unittest.TestCase):
         for node in grid_nodes:
             self.assertNotAlmostEqual(0.0, node.DZ['Combo 1'])
 
+
+    def _get_displacement(self, node:Node3D, lcase='Combo 1'):
+        return np.array([node.DX[lcase], node.DY[lcase], node.DZ[lcase]])
 
 
 
