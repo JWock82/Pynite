@@ -375,6 +375,10 @@ class Test_RBE3(unittest.TestCase):
         for node in grid_nodes:
             self.assertNotAlmostEqual(0.0, node.DZ['Combo 1'])
 
+        # Assert that reaction forces equal applied loads
+        self.assertAlmostEqual(-0.1*P, model.nodes['ref'].RxnFX['Combo 1'], places=4) # 1000 vs 1000.000045776
+        self.assertAlmostEqual(-P, model.nodes['ref'].RxnFZ['Combo 1'], places=3) # 10000 vs 9999.9998779
+
 
     def _get_displacement(self, node:Node3D, lcase='Combo 1'):
         return np.array([node.DX[lcase], node.DY[lcase], node.DZ[lcase]])
