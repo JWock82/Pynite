@@ -13,13 +13,21 @@ class Test_RBE2(unittest.TestCase):
     def tearDown(self):
         pass
 
-    def test_rbe3_distributes_equal_on_two_cantilevers(self):
+    def test_rbe3_distributes_equal_on_two_cantilevers_rot_true(self):
+        return self._test_rbe3_distributes_equal_on_two_cantilevers(True)
+
+    def test_rbe3_distributes_equal_on_two_cantilevers_rot_false(self):
+        return self._test_rbe3_distributes_equal_on_two_cantilevers(False)
+
+    def _test_rbe3_distributes_equal_on_two_cantilevers(self, do_couple_rotations):
         """
         Symmetric model
         Two cantilevers from (0,0,0) -> (1,0,0) and (2,0,0)->(3,0,0) fixed at (0,0,0) and (3,0,0) 
         In the middle of their tips at (1.5,0,0), an RBE3 element connected to their tips
         The RBE3 element distributes a point load equally to the two cantilevers without adding any stiffness
         
+        If the RBE3 couples rotations, a third node must be added so there is rotatinal inertia about all axes 
+        If not, the third node is not needed and the reference node must be fixed against rotation (the RBE3 provides no stiffness)
         """
         model = FEModel3D()
 
@@ -31,14 +39,19 @@ class Test_RBE2(unittest.TestCase):
         model.add_node('N3', 2, 0, 0)
         model.add_node('N4', 3, 0, 0)
 
-        # Create a third node becauase we can't have colinear nodes as independent. However it's on the load axis so doesn't affect equal distribution
-        # This node will be fixed so it's not singular
-        model.add_node('mid_off', 1.5, 0, -1.0) 
+        # If coupling rotations, we need to create a third node becauase we can't have colinear nodes as independent. 
+        # Putting it on the load axis makes it not affect the distribution
+        # This node will be constrained so it's not singular
+        if do_couple_rotations:
+            model.add_node('mid_off', 1.5, 0, -1.0) 
 
         # Fixed at the ends 
         model.def_support('N1', *([True]*6))
         model.def_support('N4', *([True]*6))
-        model.def_support('mid_off', *([True]*6))
+        if do_couple_rotations:
+            model.def_support('mid_off', *([True]*6)) # This has no non-RBE elements so has no stiffness so must be constrained
+        else:
+            model.def_support('mid', False, False, False, True, True, True) # Mid must be constrained against rotation in this case
 
         # Define material and section 
         E = 2.0e9 
@@ -54,11 +67,17 @@ class Test_RBE2(unittest.TestCase):
         model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
 
         # Create RBE3
-        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'])
+        if do_couple_rotations:
+            model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'], do_couple_rotations)
+        else:
+            model.add_rbe3('RBE3', 'mid', ['N2', 'N3'], do_couple_rotations)
 
         # Add loads
         P = -1000
-        model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
+        if do_couple_rotations:
+            model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
+        else:
+            model.add_node_load('mid', 'FZ', 2*P) # 2*P cause it'll split it in two and distribute 1*P to each node
 
         model.analyze(sparse=False)
 
@@ -71,15 +90,19 @@ class Test_RBE2(unittest.TestCase):
         self.assertAlmostEqual(cantilever_displacement, n2.DZ['Combo 1'])
         self.assertAlmostEqual(cantilever_displacement, n3.DZ['Combo 1'])
 
-        # Assert forces on the element are P for the independent nodes and 3*P for the reference node
+        # Assert forces on the element are P for the independent nodes and 2*P or 3*P for the reference node
         F = model.rbe3s['RBE3'].F()
 
-        expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
+        if do_couple_rotations:
+            expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
+        else:
+            expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 2*P, 0, 0, 0])
         self.assertTrue(np.allclose(expected, F), f'Expected {expected}, got {F}')
 
-        # Assert that the remaining reaction of P goes into the last node 
-        nmid = model.nodes['mid_off']
-        self.assertAlmostEqual(-P, nmid.RxnFZ['Combo 1'])
+        # If coupling rotations and we have the mid_off node, assert that the remaining reaction of P goes into that
+        if do_couple_rotations:
+            nmid = model.nodes['mid_off']
+            self.assertAlmostEqual(-P, nmid.RxnFZ['Combo 1'])
 
     def test_rbe3_distributes_moment_to_force_pair_on_two_cantilevers(self):
         """

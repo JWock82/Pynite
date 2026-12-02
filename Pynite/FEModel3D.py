@@ -616,7 +616,7 @@ class FEModel3D:
         # Return the quad name
         return name
 
-    def add_rbe3(self, name:str, reference_node:str, independent_nodes:Iterable[str]):
+    def add_rbe3(self, name:str, reference_node:str, independent_nodes:Iterable[str], do_couple_rotations=True):
         """
         Adds an RBE3 element to the model. This element makes the reference node displace and rotate 
         as a weighted average of the independent nodes. Forces and moments applied to the reference node 
@@ -632,12 +632,17 @@ class FEModel3D:
         :type reference_node: str
         :param independent_nodes: An iterable of names of independent nodes
         :type reference_node: Iterable[str]
+        :param do_couple_rotations: If True, the rotations of the reference node will be coupled to the translations of the independent nodes. 
+                                    If False, they will not be. If False, the reference node will therefore act as a moment hinge. 
+        :type do_couple_rotations: bool
         """
 
         if not name:
             name = self.unique_name(self.rbe3s, 'RBE3_')
+        if name in self.rbe3s:
+            raise NameError(f"RBE3 name '{name}' already exists")
 
-        self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes])
+        self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes], do_couple_rotations)
 
     def add_rectangle_mesh(self, name: str, mesh_size: float, width: float, height: float, thickness: float, material_name: str, kx_mod: float = 1.0, ky_mod: float = 1.0, origin: list | tuple = (0, 0, 0), plane: str = 'XY', x_control: list | None = None, y_control: list | None = None, start_node: str | None = None, start_element: str | None = None, element_type: str = 'Quad') -> str:
         """Adds a rectangular mesh of elements to the model.

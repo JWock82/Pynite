@@ -14,14 +14,14 @@ class RBE3:
     This is done using a penalty stiffness, so the constraint equation is enforced only approximately. 
     """
     
-    def __init__(self, model:FEModel3D, name:str, reference_node:Node3D, independent_nodes:Iterable[Node3D]):
+    def __init__(self, model:FEModel3D, name:str, reference_node:Node3D, independent_nodes:Iterable[Node3D], do_couple_rotations:bool):
 
         self.name:str = name
         self.ID : int | None = None 
         self.reference_node: Node3D = reference_node
         self.independent_nodes:List[Node3D] = list(independent_nodes)
 
-        self._include_rotation = True # If true, rotation of the reference node is coupled to displacements of the independent nodes. Otherwise, reference node acts as a moment hinge.
+        self._do_couple_rotations = do_couple_rotations # If true, rotation of the reference node is coupled to displacements of the independent nodes. Otherwise, reference node acts as a moment hinge.
 
         self._stiffness:float = 0.0
 
@@ -65,7 +65,7 @@ class RBE3:
         w_i = 1.0 / nnodes # Common weight for all nodes
 
         # Populate coefficient matrix. This has 6 columns per node including the reference node, 3 or 6 rows depending on whether we couple rotation or not
-        if self._include_rotation:
+        if self._do_couple_rotations:
             coeffs = np.zeros((6, 6*(nnodes + 1)))
         else:
             coeffs = np.zeros((3, 6*(nnodes + 1)))
@@ -86,7 +86,7 @@ class RBE3:
 
         # If the reference node coincides with the independent node centroid and we are not coupling 
         # rotatinos, we are actually finished. Stiffness is k * C.T @ C 
-        if not self._include_rotation and np.allclose(xyz_c, xyz_ref):
+        if not self._do_couple_rotations and np.allclose(xyz_c, xyz_ref):
             K_el = self._stiffness * (coeffs.T @ coeffs)
             return K_el
 
@@ -109,11 +109,11 @@ class RBE3:
 
             # In addition, if we are coupling rotation of the reference node to displacements 
             # of the independent nodes, the blocks on the lower three rows are w_i * inv(J) * [r_i x]
-            if self._include_rotation:
+            if self._do_couple_rotations:
                 coeffs[3:6, 6*i:6*i + 3] =  w_i * invJ_ri_x
 
         # If we're coupling rotations, there is -I_3x3 on the entries for theta_ref
-        if self._include_rotation:
+        if self._do_couple_rotations:
             coeffs[3:6, -3:] = -I_3x3
         
         # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for any regular element 
