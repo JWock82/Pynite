@@ -441,9 +441,8 @@ class Member3D:
         L = self.L()
         m = zeros((12, 12))
 
-        # Distribute half mass to each node's translational DOFs
-        # TODO: Distribute the mass based on distance from each load instead
-        i_node_mass = load_mass*(1 - x)/L
+        # Distribute mass to each node's translational DOFs based on the load location
+        i_node_mass = load_mass*(L - x)/L
         j_node_mass = load_mass*x/L
         m[0, 0] = i_node_mass   # FX i-node
         m[1, 1] = i_node_mass   # FY i-node

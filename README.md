@@ -74,6 +74,11 @@ Here's a list of projects that use Pynite:
 * Phaenotyp (https://github.com/bewegende-Architektur/Phaenotyp) (https://youtu.be/shloSw9HjVI)
 
 # What's New?
+3.2.2
+* More performance improvements. Large models solve faster.
+* Member plot vertical axis labels now identify the plotted direction.
+* Correction to member mass lumping formulation.
+
 3.2.1
 * Replaced inneficient member `T` matrix inversions with transposes.
 * Fixed local member load transformations when calculating modal mass.
