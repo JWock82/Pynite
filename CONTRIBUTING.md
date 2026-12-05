@@ -49,6 +49,18 @@ uv lock
 
 ## Testing
 
+### Test Quality
+
+Add a test when it verifies meaningful behavior that users or other code rely on, and that the
+existing suite does not already verify. For engineering behavior, prefer comparison with a textbook
+problem, hand calculation, or independently verified solution; state the expected result and any
+tolerance. A small test is valuable when it checks a real contract, such as rejecting invalid input,
+or guards against a specific regression. Do not add tests that merely repeat existing coverage,
+assert implementation details without verifying behavior, or check a value only because the test
+itself set it (for example, set a flag to `True` and then assert that it is `True`). Tests that do
+not provide meaningful, additional coverage may be returned for revision or be grounds for
+declining the PR. The goal is confidence in correct behavior, not a higher test count.
+
 Run tests inside the managed environment using `uv run`:
 
 ```bash
