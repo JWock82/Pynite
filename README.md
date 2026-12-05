@@ -78,6 +78,13 @@ Here's a list of projects that use Pynite:
 * More performance improvements. Large models solve faster.
 * Member plot vertical axis labels now identify the plotted direction.
 * Correction to member mass lumping formulation.
+* Fixed nodal loads being lost when merging duplicate nodes.
+* Fixed shared default control points between mat foundations.
+* Fixed `delete_loads()` retaining shear wall and mat foundation helper loads.
+* Fixed mesh result envelopes selected by load combination tags.
+* Fixed object loss when renaming nodes and elements with overlapping numbered names.
+* Fixed shared default load factors between directly created load combinations.
+* Fixed member result arrays when sampling physical members sparsely.
 
 3.2.1
 * Fixed load combination handling in VTK nodal load and displacement exports.

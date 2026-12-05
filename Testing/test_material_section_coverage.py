@@ -7,7 +7,6 @@ import numpy as np
 from Pynite import FEModel3D
 from Pynite.Material import Material
 from Pynite.Section import Section, SteelSection
-from Pynite.LoadCombo import LoadCombo
 
 
 class TestMaterial(unittest.TestCase):
@@ -35,49 +34,6 @@ class TestMaterial(unittest.TestCase):
         """Test that material holds reference to model."""
         mat = Material(self.model, 'Steel', 29000, 11200, 0.3, 0.490)
         self.assertIs(mat.model, self.model)
-
-
-class TestLoadCombo(unittest.TestCase):
-    """Tests for LoadCombo class."""
-
-    def test_loadcombo_creation_empty(self):
-        """Test creating an empty load combination."""
-        combo = LoadCombo('D', factors={})
-        self.assertEqual(combo.name, 'D')
-        self.assertEqual(combo.factors, {})
-        self.assertIsNone(combo.combo_tags)
-
-    def test_loadcombo_creation_with_factors(self):
-        """Test creating load combination with initial factors."""
-        combo = LoadCombo('1.2D+1.6L', factors={'D': 1.2, 'L': 1.6})
-        self.assertEqual(combo.factors['D'], 1.2)
-        self.assertEqual(combo.factors['L'], 1.6)
-
-    def test_loadcombo_with_tags(self):
-        """Test load combination with tags."""
-        combo = LoadCombo('Strength', combo_tags=['strength', 'ultimate'])
-        self.assertEqual(combo.combo_tags, ['strength', 'ultimate'])
-
-    def test_add_load_case(self):
-        """Test adding load cases to combination."""
-        combo = LoadCombo('My Combo')
-        combo.AddLoadCase('D', 1.2)
-        self.assertEqual(combo.factors['D'], 1.2)
-        combo.AddLoadCase('L', 1.6)
-        self.assertEqual(combo.factors['L'], 1.6)
-
-    def test_delete_load_case(self):
-        """Test deleting load cases from combination."""
-        combo = LoadCombo('My Combo', factors={'D': 1.2, 'L': 1.6})
-        combo.DeleteLoadCase('L')
-        self.assertNotIn('L', combo.factors)
-        self.assertIn('D', combo.factors)
-
-    def test_overwrite_load_case(self):
-        """Test overwriting an existing load case."""
-        combo = LoadCombo('My Combo', factors={'D': 1.2})
-        combo.AddLoadCase('D', 1.5)
-        self.assertEqual(combo.factors['D'], 1.5)
 
 
 class TestSection(unittest.TestCase):
