@@ -8,6 +8,7 @@ from numpy.typing import NDArray
 if TYPE_CHECKING:
     from numpy import float64
     from Pynite.FEModel3D import FEModel3D
+    from Pynite.Material import Material
     from Pynite.Node3D import Node3D
 
 #%%
@@ -64,10 +65,12 @@ class Plate3D:
         # Plates need a link to the model they belong to
         self.model: FEModel3D = model
 
-        # Get material properties for the plate from the model
+        # Keep the material identity for interoperability, while retaining the
+        # local E and nu copies used by the stiffness calculations.
         try:
-            self.E: float = self.model.materials[material_name].E
-            self.nu: float = self.model.materials[material_name].nu
+            self.material: Material = self.model.materials[material_name]
+            self.E: float = self.material.E
+            self.nu: float = self.material.nu
         except:
             raise KeyError('Please define the material ' + str(material_name) + ' before assigning it to plates.')
     
