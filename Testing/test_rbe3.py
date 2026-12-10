@@ -405,8 +405,8 @@ class Test_RBE3(unittest.TestCase):
         model = FEModel3D()
 
         # Define material and section 
-        E = 2.0e9 
-        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+        E = 2.0e11
+        model.add_material('Steel', E, 8e10, 0.3, 0.0)
 
         A = 0.1*0.1
         I = 1/12 * 0.1 * 0.1**3
@@ -431,10 +431,10 @@ class Test_RBE3(unittest.TestCase):
         model.add_node('D', *(T @ [3, 0.5, 0.5]))
         model.add_node('E', *(T @ [4, -0.5, 0.25]))
 
-        # Constrain rotations on CDE because the RBE3 doesn't couple it
-        model.def_support('C', False, False, False, True, True, True)
-        model.def_support('D', False, False, False, True, True, True)
-        model.def_support('E', False, False, False, True, True, True)
+        # Add some soft members to give some stiffness to the outer nodes
+        model.add_member('a', 'A', 'C', 'Steel', 'Sec')
+        model.add_member('b', 'A', 'D', 'Steel', 'Sec')
+        model.add_member('c', 'A', 'E', 'Steel', 'Sec')
 
         model.add_rbe3('rbe3', 'B', ['C', 'D', 'E'], True)
 
@@ -461,9 +461,9 @@ class Test_RBE3(unittest.TestCase):
         self.assertTrue(np.allclose(centroid_displacement, average_independent_displacement))
 
         # Assert the actual values so it's easy to see it's not all zeros or something
-        self.assertTrue(np.allclose(reference_displacement, [ 1.24865612, -0.10490701, -0.20347942]))
-        self.assertTrue(np.allclose(average_independent_displacement, [-2.02043124,  3.24031422, -1.81664543]))
-        self.assertTrue(np.allclose(reference_rotation, [ 2.4964853 ,  7.85153578, 11.22258685]))
+        self.assertTrue(np.allclose(reference_displacement, [ 0.00558237, -0.00166291, -0.00018366]), f'Got {reference_displacement}')
+        self.assertTrue(np.allclose(average_independent_displacement, [ 0.00593578, -0.00071879, -0.00133918]))
+        self.assertTrue(np.allclose(reference_rotation, [0.00291613, 0.00771747, 0.00719744]))
 
     def _create_test_model_validation(self):
         model = FEModel3D()
