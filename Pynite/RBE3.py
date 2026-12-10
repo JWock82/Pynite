@@ -49,14 +49,10 @@ class RBE3:
         nnodes = len(self.independent_nodes)
 
         # Store positions of independent nodes
-        xyzs = np.empty((nnodes, 3))
-        for i,node in enumerate(self.independent_nodes):
-            xyzs[i, 0] = node.X
-            xyzs[i, 1] = node.Y
-            xyzs[i, 2] = node.Z 
+        xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
 
         # Average position of independent nodes 
-        xyz_c = np.sum(xyzs, axis=0) / nnodes
+        xyz_c = np.average(xyzs, axis=0)
 
         # Position of reference node
         xyz_ref = np.array([self.reference_node.X, self.reference_node.Y, self.reference_node.Z])
@@ -85,16 +81,13 @@ class RBE3:
         coeffs[0:3, -6:-3] = -I_3x3
 
         # If the reference node coincides with the independent node centroid and we are not coupling 
-        # rotatinos, we are actually finished. Stiffness is k * C.T @ C 
+        # rotations, we are actually finished. Stiffness is k * C.T @ C 
         if not self._do_couple_rotations and np.allclose(xyz_c, xyz_ref):
             K_el = self._stiffness * (coeffs.T @ coeffs)
             return K_el
 
         # Accumulate inertia tensor of the independent node arrangement
-        J = np.zeros((3,3)) 
-        for xyz in xyzs:
-            r_i = xyz - xyz_c 
-            J += w_i * (r_i@r_i * I_3x3 - np.outer(r_i, r_i))
+        J = self._accumulate_inertia_tensor(xyzs)
 
         # If the reference node is offset from the centroid, there are additional coupling terms on the (w_i * I_3x3) blocks 
         # because the reference node gets an extra displacement that is (centroid rotation x (xyz_ref - xyz_c)) 
@@ -152,6 +145,23 @@ class RBE3:
 
         return u
 
+    def _accumulate_inertia_tensor(self, xyzs:np.ndarray|None) -> np.ndarray:
+        if xyzs is None:
+            xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
+
+        xyz_c = np.average(xyzs, axis=0)
+        w_i = 1.0 / xyzs.shape[0]
+        I_3x3 = np.eye(3)
+
+        J = np.zeros((3,3)) 
+        for xyz in xyzs:
+            r_i = xyz - xyz_c 
+            J += w_i * (r_i@r_i * I_3x3 - np.outer(r_i, r_i))
+
+        return J
+
+        
+        
     @staticmethod
     def _skew_symmetric(xyz:np.ndarray) -> np.ndarray:
         # Returns a skew-symmetric matrix A such that A*v is the cross product xyz × v

@@ -622,8 +622,11 @@ class FEModel3D:
         as a weighted average of the independent nodes. Forces and moments applied to the reference node 
         are automatically distributed to the independent nodes. 
 
-        There must be at least three independent nodes which must not be colinear, as the group of 
+        There must be at least three independent nodes which must not be colinear*, as the group of 
         independent nodes must have moments about all three axes. 
+
+        * The independent nodes may be colinear if the reference node coincides with the centroid of 
+        independent nodes and do_couple_rotations is False. 
 
         :param name: A unique user-defined name for the RBE3. If None or "", a name will
                      be automatically assigned.
