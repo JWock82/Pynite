@@ -379,9 +379,96 @@ class Test_RBE3(unittest.TestCase):
         self.assertAlmostEqual(-0.1*P, model.nodes['ref'].RxnFX['Combo 1'], places=4) # 1000 vs 1000.000045776
         self.assertAlmostEqual(-P, model.nodes['ref'].RxnFZ['Combo 1'], places=3) # 10000 vs 9999.9998779
 
+    def test_rbe3_displacement_is_average_inclined_model(self):
+        """
+        Check kinematics on a model in a non-axis-aligned orientation
+
+        Asserts that u_i = u_ref + θ×r_i for all nodes i including the reference node
+        """
+
+        # Create randomcrap vectors
+        xvec = np.array([1.2, 3.4, 5.6])
+        yvec = np.array([2.5, 1.5, 1.5])
+
+        # Normalize and reorient
+        xvec = xvec / np.linalg.norm(xvec)
+        yvec = yvec - (xvec * (xvec @ yvec))
+        yvec = yvec / np.linalg.norm(yvec)
+        zvec = np.cross(xvec, yvec)
+        T = np.stack((xvec, yvec, zvec), axis=1)
+
+        # Real quick double check that T.T@T is identity which is what it should be
+        self.assertTrue(np.allclose(T.T @ T, np.eye(3)))
+
+        # T is now a 3x3 transformation matrix with some orientation
+        model = FEModel3D()
+
+        # Define material and section 
+        E = 2.0e9 
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create a cantilever beam (transform all nodes by using T@)
+        model.add_node('A',        0, 0, 0)
+        model.add_node('B', *(T @ [2, 0, 0]))
+        model.def_support('A', *(6*(True,)))
+        model.add_member('beam', 'A', 'B', 'Steel', 'Sec')
+
+        # Add random loads in all directions
+        model.add_node_load('B', 'FX', 10000)
+        model.add_node_load('B', 'FY', 1000)
+        model.add_node_load('B', 'FZ', 1212)
+        model.add_node_load('B', 'MX', 1000)
+        model.add_node_load('B', 'MY', 499)
+        model.add_node_load('B', 'MZ', 4991)
+
+        # Make up some random coordinates for rbe3 connection
+        model.add_node('C', *(T @ [3, 1, 0]))
+        model.add_node('D', *(T @ [3, 0.5, 0.5]))
+        model.add_node('E', *(T @ [4, -0.5, 0.25]))
+
+        # Constrain rotations on CDE because the RBE3 doesn't couple it
+        model.def_support('C', False, False, False, True, True, True)
+        model.def_support('D', False, False, False, True, True, True)
+        model.def_support('E', False, False, False, True, True, True)
+
+        model.add_rbe3('rbe3', 'B', ['C', 'D', 'E'], True)
+
+        model.analyze()
+
+        reference_node = model.nodes['B']
+        independent_nodes = [model.nodes[x] for x in 'CDE']
+
+        
+        reference_xyz = self._get_node_xyz(reference_node)
+        centroid_xyz = sum(self._get_node_xyz(node) for node in independent_nodes) / len(independent_nodes) # Average 
+
+        # Since the reference node is not at the centroid, it does not exactly have the average displacement of 
+        # the outer nodes, but if we subtract the rotation term it does 
+        reference_displacement = self._get_displacement(reference_node)
+        reference_rotation = np.array([reference_node.RX['Combo 1'], reference_node.RY['Combo 1'], reference_node.RZ['Combo 1']])
+
+        # Centroid displacement is u_ref - θ x r_ref and this should equal the average independent displacement 
+        centroid_displacement = reference_displacement - np.cross(reference_rotation, reference_xyz - centroid_xyz)
+        independent_displacements = np.stack([self._get_displacement(node) for node in independent_nodes], axis=1)
+        average_independent_displacement = np.average(independent_displacements, axis=1)        
+
+        # Assert that the centroid displacement is the average of the independent displacements
+        self.assertTrue(np.allclose(centroid_displacement, average_independent_displacement))
+
+        # Assert the actual values so it's easy to see it's not all zeros or something
+        self.assertTrue(np.allclose(reference_displacement, [ 1.24865612, -0.10490701, -0.20347942]))
+        self.assertTrue(np.allclose(average_independent_displacement, [-2.02043124,  3.24031422, -1.81664543]))
+        self.assertTrue(np.allclose(reference_rotation, [ 2.4964853 ,  7.85153578, 11.22258685]))
 
     def _get_displacement(self, node:Node3D, lcase='Combo 1'):
         return np.array([node.DX[lcase], node.DY[lcase], node.DZ[lcase]])
+
+    def _get_node_xyz(self, node:Node3D):
+        return np.array([node.X, node.Y, node.Z])
 
 
 
