@@ -480,12 +480,33 @@ def test_shear_wall_openings():
     # # renderer.render_model()
     # renderer.screenshot()
 
-    # Print the maximum displacement
-    # d_max = max([node.DX['Seismic'] for node in model.nodes.values()])
+    # The reference text gives a deflection coefficient of 7.623 for a unit load, so its rigidity is
+    # E*t/7.623 = 1889 kip/in. Pynite gives about 1162 kip/in. The text's approximate method treats
+    # spandrels as rigid and piers as fixed-fixed, so it is too stiff to compare against directly.
+    d_max = max([node.DX['Seismic'] for node in model.nodes.values()])
     # print('Max displacement: ', d_max, 'in')
-    # print('Expected displacement from reference text: ', 7.623/E*t, 'in')
+    # print('Expected displacement from reference text: ', V*7.623/(E*t), 'in')
     # print('Wall rigidity: ', V/d_max, 'kips/in')
-    # print('Expected rigidity from reference text: ', 1/7.623*E*t, 'kips/in')
+    # print('Expected rigidity from reference text: ', E*t/7.623, 'kips/in')
+
+    # Build the same wall using the `ShearWall` class. It must produce exactly the same mesh,
+    # properties, supports, and loads as the hand-built model above, and so the same deflection.
+    sw_model = FEModel3D()
+    sw_model.add_material('Masonry', E, 0.4*E, nu, rho)
+    sw_model.add_shear_wall('Wall', mesh_size, width, height, t, 'Masonry', ky_mod=1, plane='XY')
+    wall = sw_model.shear_walls['Wall']
+    wall.add_opening('Door 1', x_start=2*12, y_start=0*12, width=4*12, height=12*12)
+    wall.add_opening('Window 1', x_start=8*12, y_start=8*12, width=4*12, height=4*12)
+    wall.add_opening('Window 2', x_start=14*12, y_start=8*12, width=4*12, height=4*12)
+    wall.add_opening('Door 2', x_start=20*12, y_start=0*12, width=4*12, height=12*12)
+    wall.add_support()
+    wall.add_story('Roof', elevation=height)
+    wall.add_shear('Roof', V, case='E')
+    sw_model.add_load_combo('Seismic', {'E': 1.0})
+    sw_model.analyze_linear()
+
+    d_max_sw = max([node.DX['Seismic'] for node in sw_model.nodes.values()])
+    assert abs(1 - d_max_sw/d_max) < 1e-6, 'ShearWall deflection does not match the equivalent hand-built mesh.'
 
 
 def test_shear_wall_modification_and_regeneration():

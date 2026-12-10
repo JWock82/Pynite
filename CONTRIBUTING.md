@@ -79,7 +79,9 @@ contributions, and they are written so AI coding agents can check them directly:
 4. **Its expected value comes from outside the code.** Compare against a textbook problem, a hand
    calculation, a known physical relationship (for example, doubling E halves linear elastic
    displacements), or an independently verified solution. Do not use numbers copied from Pynite's
-   own output as the expected result.
+   own output as the expected result. One exception: when a higher-level feature (such as
+   `ShearWall`) builds a model that could also be built directly from simpler parts that are
+   already verified against outside references, comparing the two models is a valid test.
 5. **It is small.** Use one focused test file or test function per behavior, with no helper
    frameworks or fixtures beyond what the test needs.
 

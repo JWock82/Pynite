@@ -197,10 +197,10 @@ class ShearWall:
             y_control.append(opng[2])
             y_control.append(opng[2] + opng[4])
 
-        # Add the wall mesh to the model
-        # Note that the thickness can still be changed later
+        # Add the wall mesh to the model using the wall's base material and thickness. Plates in
+        # any other material regions are reassigned after the mesh is generated.
         material_name, thickness, _, _, _, _ = self._materials[0]
-        self.model.add_rectangle_mesh(self.name, self.mesh_size, self.L, self.H, 1, material_name, thickness, self.ky_mod, self.origin, self.plane, x_control=x_control, y_control=y_control)
+        self.model.add_rectangle_mesh(self.name, self.mesh_size, self.L, self.H, thickness, material_name, kx_mod=1, ky_mod=self.ky_mod, origin=self.origin, plane=self.plane, x_control=x_control, y_control=y_control)
 
         # Add a tie material if it's not already in the model
         if 'Tie' not in self.model.materials.keys():   
@@ -258,7 +258,7 @@ class ShearWall:
                 Zof = self.origin[2] + x
                 flg_plane = 'XY'
 
-            self.model.add_rectangle_mesh(self.name + ' Flg ' + str(i+1), self.mesh_size, b, y_end-y_start, t, material, 1, self.ky_mod, [Xof, Yof, Zof], flg_plane, flg_x_control, flg_y_control)
+            self.model.add_rectangle_mesh(self.name + ' Flg ' + str(i+1), self.mesh_size, b, y_end-y_start, t, material, kx_mod=1, ky_mod=self.ky_mod, origin=[Xof, Yof, Zof], plane=flg_plane, x_control=flg_x_control, y_control=flg_y_control)
 
         # Generate the meshes
         self.model.meshes[self.name].generate()
