@@ -300,9 +300,8 @@ class ShearWall:
                     and round(yi, 10) >= round(y_start, 10)
                     and round(ym, 10) <= round(y_end, 10)):
 
-                        # Assign material properties to the plate
-                        plate.E = self.model.materials[material_name].E
-                        plate.nu = self.model.materials[material_name].nu
+                        # Assign the material and thickness to the plate
+                        plate.material = self.model.materials[material_name]
                         plate.t = t
 
         # Add supports

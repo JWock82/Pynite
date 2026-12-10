@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from numpy import float64
     from numpy.typing import NDArray
     from Pynite.FEModel3D import FEModel3D
+    from Pynite.Material import Material
     from Pynite.Node3D import Node3D
 
 
@@ -48,12 +49,23 @@ class Quad3D:
         # Quads need a link to the model they belong to
         self.model: FEModel3D = model
 
-        # Get material properties for the plate from the model
+        # Store a reference to the material, like `Member3D` does. Material properties are read
+        # from it whenever they're needed, so changes to the material, or reassigning a different
+        # material to the quad, are always reflected in the analysis.
         try:
-            self.E: float = self.model.materials[material_name].E
-            self.nu: float = self.model.materials[material_name].nu
-        except:
-            raise KeyError('Please define the material ' + str(material_name) + ' before assigning it to plates.')
+            self.material: Material = self.model.materials[material_name]
+        except KeyError:
+            raise KeyError('Please define the material ' + str(material_name) + ' before assigning it to quads.')
+
+    @property
+    def E(self) -> float:
+        """The modulus of elasticity of the quad's material (read-only; change `material` instead)."""
+        return self.material.E
+
+    @property
+    def nu(self) -> float:
+        """Poisson's ratio of the quad's material (read-only; change `material` instead)."""
+        return self.material.nu
 
     def __repr__(self) -> str:
         return f"Quad3D(name={self.name!r}, i_node={self.i_node.name!r}, j_node={self.j_node.name!r}, m_node={self.m_node.name!r}, n_node={self.n_node.name!r})"

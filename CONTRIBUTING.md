@@ -25,9 +25,10 @@ For AI-assisted pull requests:
 3. **Review and understand the whole change.** Read every changed line, including tests and documentation. Be prepared to explain the implementation, assumptions, and design choices, and to respond to review feedback. Do not submit a pull request you cannot maintain or explain. If you are using Visual Stuio Code, consider setting your session to a "Local" harness session to allow for line-by-line review before accepting sweeping changes.
 4. **Avoid bloat.** AI tools often add unnecessary code, abstractions, dependencies, generated files, or unrelated changes. Remove them before submitting. Keep the contribution as small and simple as the problem allows.
 5. **Keep the code understandable.** AI-generated code can obscure its intent behind complicated logic, indirection, or vague names. Simplify it, use descriptive names, and make the implementation easy for a maintainer to follow. Do not submit code you cannot explain.
-6. **Test the actual change.** Test the change yourself. Don't rely on AI written tests unless you have reviewed them and find them to be meaningful and adequate.
+6. **Test the actual change.** Test the change yourself. Don't rely on AI written tests unless you have reviewed them and find them to be meaningful and adequate. Every test must meet the rules under [Test Quality](#test-quality) below. Pull requests whose tests use stand-in models or only check stored attributes will be declined.
 7. **Comment thoroughly.** AI tools often omit comments. Follow the coding guidelines above: aim for a comment on nearly every line, and explain the reasoning, equations, and assumptions behind the implementation. Review AI generated comments for accuracy and usefulness.
 8. **Check provenance and confidentiality.** Submit only material you have the right to contribute under this project's license. Do not put confidential or third-party material into an AI tool without permission, and verify any references or citations before including them.
+9. **Leave experimental files alone.** `Pynite/Tri3D.py` is experimental and incomplete. Do not modify it, and do not update it to match changes made to other elements, unless the maintainer has asked for that.
 
 Maintainers may ask for clarification or decline contributions that are bloated, difficult to understand, inadequately commented, or not sufficiently reviewed or verified, regardless of how they were produced.
 
@@ -60,6 +61,48 @@ assert implementation details without verifying behavior, or check a value only 
 itself set it (for example, set a flag to `True` and then assert that it is `True`). Tests that do
 not provide meaningful, additional coverage may be returned for revision or be grounds for
 declining the PR. The goal is confidence in correct behavior, not a higher test count.
+
+Every test in a pull request must meet all of the following. These rules apply to all
+contributions, and they are written so AI coding agents can check them directly:
+
+1. **It fails without your change.** Run the new test against the code before your change and
+   confirm it fails, then confirm it passes with your change. Say in the pull request description
+   that you did this. A test that passes either way proves nothing about your change.
+2. **It uses a real model.** Build an actual `FEModel3D` through the public API (`add_node`,
+   `add_material`, `add_member`, `add_rectangle_mesh`, and so on). Do not replace the model, nodes,
+   materials, or any other Pynite object with mocks, stubs, `SimpleNamespace`, or hand-made
+   stand-ins.
+3. **It checks behavior, not storage.** Assert on what users rely on: analysis results
+   (displacements, reactions, internal forces, stresses), exceptions raised for invalid input, or
+   values a user would read from a public method. Do not assert that an attribute exists, that a
+   constructor stored its arguments, or that a value equals the value the test just assigned.
+4. **Its expected value comes from outside the code.** Compare against a textbook problem, a hand
+   calculation, a known physical relationship (for example, doubling E halves linear elastic
+   displacements), or an independently verified solution. Do not use numbers copied from Pynite's
+   own output as the expected result.
+5. **It is small.** Use one focused test file or test function per behavior, with no helper
+   frameworks or fixtures beyond what the test needs.
+
+Example of a test that will be rejected:
+
+```python
+# Builds a fake model, then checks that the constructor kept what it was given.
+model = SimpleNamespace(materials={'Steel': steel})
+plate = Plate3D('P1', *nodes, t=0.1, material_name='Steel', model=model)
+assert plate.material is steel
+```
+
+What a useful test for the same change looks like:
+
+```python
+# Builds a real model, then checks that the analysis responds to the material.
+model.analyze_linear()
+delta_1 = max(node.DX['Combo 1'] for node in model.nodes.values())
+model.materials['Steel'].E *= 2
+model.analyze_linear()
+delta_2 = max(node.DX['Combo 1'] for node in model.nodes.values())
+assert delta_2 == pytest.approx(delta_1/2)
+```
 
 Run tests inside the managed environment using `uv run`:
 
