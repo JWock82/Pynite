@@ -6,6 +6,7 @@ import numpy as np
 
 from Pynite import FEModel3D
 from Pynite.Node3D import Node3D
+from Pynite.RBE3 import RBE3
 
 class Test_RBE3(unittest.TestCase):
     def setUp(self):
@@ -463,6 +464,43 @@ class Test_RBE3(unittest.TestCase):
         self.assertTrue(np.allclose(reference_displacement, [ 1.24865612, -0.10490701, -0.20347942]))
         self.assertTrue(np.allclose(average_independent_displacement, [-2.02043124,  3.24031422, -1.81664543]))
         self.assertTrue(np.allclose(reference_rotation, [ 2.4964853 ,  7.85153578, 11.22258685]))
+
+    def _create_test_model_validation(self):
+        model = FEModel3D()
+        
+        model.add_node('A', 0, 0, 0)
+        model.add_node('B', 1, 0, 0)
+        model.add_node('C', 2, 0, 0)
+        model.add_node('D', 3, 0, 0)
+        model.add_node('E', 1, 1, 0)
+
+        return model
+
+    def test_rbe3_raises_on_colinear_rot_true(self):
+        model = self._create_test_model_validation()
+        # Should fail if coupling rotations A-BCD
+        try:
+            model.add_rbe3('rbe3', 'A', ['B', 'C', 'D'], True)
+            self.fail() # If we get here it didn't throw
+        except:
+            pass
+
+    def test_rbe3_raises_on_colinear_rot_false_but_off_center(self):
+        model = self._create_test_model_validation()
+        # Should fail if not coupling rotations A-BCD because A is off center
+        try:
+            model.add_rbe3('rbe3', 'A', ['B', 'C', 'D'], False)
+            self.fail() # If we get here it didn't throw
+        except:
+            pass 
+
+    def test_rbe3_succeeds_on_colinear_rot_false_and_on_center(self):
+        model = self._create_test_model_validation()
+        # Should succeed if not coupling rotations and B-AC because B is centered on AC 
+        try:
+            model.add_rbe3('rbe3', 'B', ['A', 'C'], False)
+        except:
+            self.fail()
 
     def _get_displacement(self, node:Node3D, lcase='Combo 1'):
         return np.array([node.DX[lcase], node.DY[lcase], node.DZ[lcase]])

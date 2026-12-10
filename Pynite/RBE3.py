@@ -25,6 +25,20 @@ class RBE3:
 
         self._stiffness:float = 0.0
 
+        # Validate
+        xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
+        xyz_c = np.average(xyzs, axis=0)
+
+        on_centroid:bool = np.allclose(xyz_c, [reference_node.X, reference_node.Y, reference_node.Z])
+        if on_centroid and not do_couple_rotations:
+            return # In this case we're good without checking colinearity 
+
+        # If we get here, inertia tensor must be nonsingular for the element to work
+        J = self._accumulate_inertia_tensor(None)
+        if np.isclose(0, np.linalg.det(J)):
+            raise ValueError(f'Independent nodes are colinear on RBE3: {{", ".join((x.name for x in independent_nodes))}}')
+        
+
     def set_penalty_stiffness_if_undefined(self, penalty_stiffness):
         """
         If a penalty stiffness is not yet defined for this element, sets it to the provided value. 
@@ -158,9 +172,7 @@ class RBE3:
             r_i = xyz - xyz_c 
             J += w_i * (r_i@r_i * I_3x3 - np.outer(r_i, r_i))
 
-        return J
-
-        
+        return J        
         
     @staticmethod
     def _skew_symmetric(xyz:np.ndarray) -> np.ndarray:
