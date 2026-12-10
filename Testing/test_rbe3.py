@@ -482,7 +482,7 @@ class Test_RBE3(unittest.TestCase):
         try:
             model.add_rbe3('rbe3', 'A', ['B', 'C', 'D'], True)
             self.fail() # If we get here it didn't throw
-        except:
+        except ValueError:
             pass
 
     def test_rbe3_raises_on_colinear_rot_false_but_off_center(self):
@@ -491,16 +491,13 @@ class Test_RBE3(unittest.TestCase):
         try:
             model.add_rbe3('rbe3', 'A', ['B', 'C', 'D'], False)
             self.fail() # If we get here it didn't throw
-        except:
+        except ValueError:
             pass 
 
     def test_rbe3_succeeds_on_colinear_rot_false_and_on_center(self):
         model = self._create_test_model_validation()
         # Should succeed if not coupling rotations and B-AC because B is centered on AC 
-        try:
-            model.add_rbe3('rbe3', 'B', ['A', 'C'], False)
-        except:
-            self.fail()
+        model.add_rbe3('rbe3', 'B', ['A', 'C'], False)
 
     def _get_displacement(self, node:Node3D, lcase='Combo 1'):
         return np.array([node.DX[lcase], node.DY[lcase], node.DZ[lcase]])
