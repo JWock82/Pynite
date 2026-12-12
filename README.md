@@ -74,6 +74,17 @@ Here's a list of projects that use Pynite:
 * Phaenotyp (https://github.com/bewegende-Architektur/Phaenotyp) (https://youtu.be/shloSw9HjVI)
 
 # What's New?
+3.3.0
+* Pushover analysis has been overhauled and is now validated against the published first- and second-order inelastic examples of *Matrix Structural Analysis, 2nd Edition* (McGuire, Gallagher & Ziemian): Examples 8.6, 10.4 through 10.8, and 12.5. These examples are now part of Pynite's test suite.
+* Pushover analysis now detects collapse. When plastic hinges form a mechanism, or the structure reaches a stability limit point, the analysis stops and reports the collapse load. Previously, results past collapse were unreliable.
+* Added `FEModel3D.pushover_results()`, which reports how a pushover analysis ended (`'completed'`, `'target_displacement_reached'`, `'mechanism'`, `'limit_point'`, or `'unstable'`), the load factor reached, and the order in which plastic hinges formed and unloaded.
+* Second-order pushover analysis (`P_Delta=True`) now follows the structure's deformed shape, so axial forces tilt with the members carrying them. Previously, when the pushover loads increased the members' axial forces, sway was underestimated and second-order collapse loads were overestimated (unconservative). The model's node coordinates are left unchanged by the analysis.
+* Fixed several pushover bugs: enforced support displacements were re-applied on every load step; plastic hinges with negative moments or axial forces deformed in the wrong direction; member loads in the pushover load combination produced incorrect member end forces; and the axial force used for P-Delta effects was doubled.
+* Fixed the default numerical yield surface gradient (`Section.G`) used by custom sections. It returned a result the solver could not use, and was inaccurate in SI units.
+* Added the `mechanism_tol` parameter to `analyze_pushover`. All load factors in the pushover load combination must now be equal and positive, since the factor sets the size of each pushover step.
+* Fixed shear wall `kx_mod` being mixed up with `thickness`.
+* Quads and plates now store their materials.
+
 3.2.2
 * More performance improvements. Large models solve faster.
 * Member plot vertical axis labels now identify the plotted direction.

@@ -1,205 +1,469 @@
+"""
+Pushover analysis tests.
+
+Most of these reproduce published examples from McGuire, Gallagher & Ziemian, `Matrix Structural
+Analysis, 2nd Edition` (Chapters 8, 10 and 12). Units are kips and inches. The frames are planar,
+so each model restrains its out-of-plane degrees of freedom.
+
+The text uses "first-order" for analyses on the undeformed geometry and "second-order" for
+analyses that account for the deformed geometry (P-Delta effects). Second-order examples are run
+with `P_Delta=True`.
+"""
+
 from math import isclose
 
-import matplotlib
-matplotlib.use('TkAgg')
-import numpy as np  # noqa: E402
+import numpy as np
 
-from Pynite.Analysis import _load_step_ratio  # noqa: E402
-from Pynite.FEModel3D import FEModel3D  # noqa: E402
-from Pynite.Section import SteelSection  # noqa: E402
+from Pynite.Analysis import _load_step_ratio, _yield_fraction
+from Pynite.FEModel3D import FEModel3D
+from Pynite.Section import Section, SteelSection
 
-
-def test_plastic_beam():
-    """
-    Matrix Structural Analysis, 2nd Edition - Examples 8.6 (p. 228) & 10.4 (p. 282)
-    """
-
-    # Create the model
-    plastic_beam = FEModel3D()
-
-    # Define a material
-    E = 29000  # ksi
-    G = 11200  # ksi
-    nu = 0.3
-    rho = 0.490/12**3  # kci
-    fy = 50  # ksi
-    plastic_beam.add_material('Stl_A992', E, G, nu, rho, fy)
-
-    # Define a cross-section
-    plastic_beam.add_steel_section('W12x65', 19.1, 20, 533, 1, 15, 96.8, 'Stl_A992')
-
-    # Add nodes
-    plastic_beam.add_node('N1', 0, 0, 0)
-    plastic_beam.add_node('N2', 8*12, 0, 0)
-    plastic_beam.add_node('N3', 24*12, 0, 0)
-
-    # Add supports
-    plastic_beam.def_support('N1', True, True, True, True, True, True)
-    plastic_beam.def_support('N3', False, True, True, False, False, False)
-
-    # Add a member
-    plastic_beam.add_member('M1', 'N1', 'N3', 'Stl_A992', 'W12x65')
-
-    # Add a load
-    # P = 259.3
-    # P = 325.7
-    P = 334.99
-    plastic_beam.add_node_load('N2', 'FY', -0.3*P, 'Push')
-    plastic_beam.add_node_load('N3', 'FX', -P, 'Push')
-
-    # Add load combinations
-    # Primary combo is required for pushover analysis to have a base case to apply pushover loads to
-    plastic_beam.add_load_combo('Primary', {})
-    plastic_beam.add_load_combo('Pushover', {'Push': 0.01})
-    
-    # Set up traces for the moment at `b`, both looking back toward `a` and looking forward toward `c`.
-    traces = {
-        'M_ba': lambda combo_name: plastic_beam.members['M1'].sub_members['M1a'].moment('Mz', x=96.0, combo_name=combo_name),
-        'M_bc': lambda combo_name: plastic_beam.members['M1'].sub_members['M1b'].moment('Mz', x=0.0, combo_name=combo_name),   
-    }
-
-    plastic_beam.analyze_pushover(
-        log=True,
-        check_stability=False,
-        push_combo='Pushover',
-        max_iter=30,
-        tol=0.01,
-        sparse=False,
-        traces=traces,
-    )
-
-    # Plot the two traces on the same graph for each combo
-    # import matplotlib.pyplot as plt
-    # for combo_name, trace_data in plastic_beam._pushover_traces.items():
-    #     steps = list(range(len(trace_data['M_ba'])))
-    #     plt.figure()
-    #     plt.plot(steps, trace_data['M_ba'], label='M_ba (M1a end)')
-    #     plt.plot(steps, trace_data['M_bc'], label='M_bc (M1b start)')
-    #     plt.xlabel('Pushover Step')
-    #     plt.ylabel('Moment at b (kip-in)')
-    #     plt.title(f'Moment Traces at Node b — Combo: {combo_name}')
-    #     plt.legend()
-    #     plt.tight_layout()
-    # plt.show()
-
-    # Compare the traces to each other
-    for combo_name, trace_data in plastic_beam._pushover_traces.items():
-        for step, (M_ba, M_bc) in enumerate(zip(trace_data['M_ba'], trace_data['M_bc'])):
-            assert isclose(M_ba, M_bc, rel_tol=0.01), f"Traces do not match for combo {combo_name} step {step}: M_ba={M_ba}, M_bc={M_bc}"
+E = 29000  # ksi
+G = 11200  # ksi
 
 
-def test_moment_frame_pushover_example():
-    """
-    Matrix Analysis of Structures, 2nd Edition - Example 10.5 (Moment Frame Pushover)
+def _planar(model):
+    """Restrains the out-of-plane degrees of freedom (DZ, RX, RY) at every node."""
+    for node in model.nodes.values():
+        model.def_support(node.name, node.support_DX, node.support_DY, True, True, True, node.support_RZ)
+
+
+def _formed(results):
+    """Returns the `(sub-member, end)` locations of the plastic hinges in the order they formed."""
+    return [(e['member'], e['end']) for e in results['hinge_events'] if e['event'] == 'formed']
+
+
+def _first_hinge_load_factor(results):
+    return next(e['load_factor'] for e in results['hinge_events'] if e['event'] == 'formed')
+
+
+def test_yield_fraction_example_12_5():
+    """Example 12.5: fraction of a load step at which a force point reaches the yield surface."""
+
+    def Phi(p, my, m):
+        return p**2 + m**2 + 3.5*p**2*m**2
+
+    tau = _yield_fraction(Phi, np.array([0.3, 0, 0.8]), np.array([0.05, 0, 0.1]))
+
+    # The text stops iterating at four decimal places (Phi = 0.9999)
+    assert abs(tau - 0.2163) < 5e-4
+
+
+def _beam_column(section_class=SteelSection, P_Delta=False, P=350.0, factor=0.0025):
+    """The beam-column of Examples 8.6 and 10.4: a W12x65 fixed at `a` and roller-supported at `c`,
+    with a transverse load of 0.3P at `b` and an axial load P at `c`."""
+
+    model = FEModel3D()
+    model.add_material('A992', E, G, 0.3, 0, 50)
+    model.sections['W12x65'] = section_class(model, 'W12x65', 19.1, 174, 533, 2.18, 44.1, 96.8, 'A992')
+    model.add_node('a', 0, 0, 0)
+    model.add_node('b', 96, 0, 0)
+    model.add_node('c', 288, 0, 0)
+    model.def_support('a', True, True, False, False, False, True)
+    model.def_support('c', False, True, False, False, False, False)
+    _planar(model)
+    model.add_member('ab', 'a', 'b', 'A992', 'W12x65')
+    model.add_member('bc', 'b', 'c', 'A992', 'W12x65')
+    model.add_node_load('b', 'FY', -0.3*P, 'Push')
+    model.add_node_load('c', 'FX', -P, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': factor})
+    model.analyze_pushover(push_combo='Pushover', P_Delta=P_Delta, check_stability=False, log=False)
+    return model, model.pushover_results('Primary')
+
+
+class Eq10_5Section(SteelSection):
+    """The yield surface used in Example 8.6, Equation 10.5: P/Py + 0.85M/Mp = 1, with M <= Mp.
+
+    It uses the base class's numerical gradient, so this also tests `Section.G`.
     """
 
-    # Create a new finite element model
-    frame = FEModel3D()
+    def Phi(self, fx=0, my=0, mz=0):
+        Py = self.material.fy*self.A
+        Mp = self.material.fy*self.Zz
+        return max(abs(fx)/Py + 0.85*abs(mz)/Mp, abs(mz)/Mp)
 
-    # Define the nodes of the frame
-    frame.add_node('a', 0, 0, 0)
-    frame.add_node('b', 0, 24, 0)
-    frame.add_node('c', 20, 24, 0)
-    frame.add_node('d', 60, 24, 0)
-    frame.add_node('e', 60, 0, 0)
+    def G(self, fx, my, mz):
+        return Section.G(self, fx, my, mz)
 
-    # Intermediate nodes from the published example geometry
-    frame.add_node('f', 0, 12, 0)
-    frame.add_node('g', 60, 12, 0)
-    frame.add_node('h', 10, 24, 0)
-    frame.add_node('i', 40, 24, 0)
 
-    # Define steel material properties
-    E = 29000*12**2  # ksf
-    G = 11200*12**2  # ksf
-    nu = 0.3
-    rho = 490/1000  # kips/ft^3
-    fy = 36*12**2  # ksf
-    frame.add_material('Steel', E, G, nu, rho, fy)
+def test_example_8_6():
+    """Example 8.6: first-order inelastic analysis of a beam-column with the Equation 10.5 yield surface."""
 
-    # Define section properties
-    frame.add_steel_section('W10x45', 13.3/12**2, 53.4/12**4, 248/12**4, 1.51/12**4, 20.3/12**3, 54.9/12**3, 'Steel')
-    frame.add_steel_section('W27x84', 24.8/12**2, 106/12**4, 2850/12**4, 2.81/12**4, 33.2/12**3, 244/12**3, 'Steel')
+    model, results = _beam_column(Eq10_5Section)
 
-    # Define the members of the frame
-    frame.add_member('ab', 'a', 'b', 'Steel', 'W10x45')
-    frame.add_member('bc', 'b', 'c', 'Steel', 'W27x84')
-    frame.add_member('cd', 'c', 'd', 'Steel', 'W27x84')
-    frame.add_member('ed', 'e', 'd', 'Steel', 'W10x45')
+    assert results['status'] == 'mechanism'
+    assert isclose(350*_first_hinge_load_factor(results), 259.3, rel_tol=0.001)
+    assert isclose(350*results['load_factor'], 325.7, rel_tol=0.001)
+    assert _formed(results)[0] == ('aba', 'i')
 
-    # Define the supports
-    frame.def_support('a', True, True, True, True, True, False)
-    frame.def_support('e', True, True, True, True, True, False)
-    frame.def_support('b', False, False, True, False, False, False)
-    frame.def_support('d', False, False, True, False, False, False)
+    # Moments at the hinges at `a` and `b` when the mechanism forms
+    f_ab = model.members['ab'].sub_members['aba'].f_nonlin['Primary']
+    f_bc = model.members['bc'].sub_members['bca'].f_nonlin['Primary']
+    for M in (f_ab[5], f_ab[11], f_bc[5]):
+        assert isclose(abs(M), 3752, rel_tol=0.001)
 
-    # Define pushover loading pattern
-    frame.add_node_load('b', 'FX', 0.99*6, 'Push')
-    frame.add_node_load('c', 'FY', 0.99*-60, 'Push')
-    frame.add_node_load('d', 'FY', 0.99*-120, 'Push')
+    # model.members['ab'].plot_moment('Mz', 'Primary')
+    # model.members['bc'].plot_moment('Mz', 'Primary')
 
-    # Define load combinations
-    frame.add_load_combo('Primary', {})
-    frame.add_load_combo('Pushover', {'Push': 0.01})
 
-    traces = {
-        'Node d Drift': lambda combo_name: frame.nodes['d'].DX[combo_name]*12,
-    }
+def test_example_10_4():
+    """Example 10.4: first-order inelastic analysis of the Example 8.6 beam-column, using the
+    yield surface of Equation 10.18."""
 
-    frame.analyze_pushover(
-        log=True,
-        check_stability=False,
-        push_combo='Pushover',
-        traces=traces,
-    )
+    model, results = _beam_column(SteelSection)
 
-    # 1) Check the moment at point c (take magnitude because sign is convention-dependent).
-    moment_at_c = abs(frame.members['bc'].moment('Mz', x=20.0, combo_name='Primary'))
-    assert isclose(moment_at_c, 731.9, rel_tol=0.02)
+    assert results['status'] == 'mechanism'
+    assert isclose(350*_first_hinge_load_factor(results), 259.7, rel_tol=0.002)
+    assert isclose(350*results['load_factor'], 331, rel_tol=0.002)
+    assert _formed(results)[0] == ('aba', 'i')
 
-    drift_trace = np.array(frame._pushover_traces['Primary']['Node d Drift'], dtype=float)
-    assert len(drift_trace) > 2
 
-    # 2) Confirm bilinear behavior and identify slope change near step 85.
-    
-    # First, compute incremental slope (drift increase per pushover step). If the response is
-    # piecewise linear, this slope should be nearly constant in each segment and then jump once
-    # at the transition point.
-    slopes = np.diff(drift_trace)
+def test_example_10_4_second_order():
+    """Example 10.4: second-order inelastic analysis of the Example 8.6 beam-column."""
 
-    # The largest absolute change in consecutive slopes marks the most likely "kink" location.
-    # `np.diff(slopes)` lives between step indices, so we add 1 to map back to the trace index.
-    slope_change_step = int(np.argmax(np.abs(np.diff(slopes))) + 1)
+    model, results = _beam_column(SteelSection, P_Delta=True)
 
-    # Example 10.5 indicates this transition should occur near step 85; allow a small tolerance
-    # band so tiny numerical differences between platforms do not produce false test failures.
-    assert 82 <= slope_change_step <= 88
+    assert results['status'] == 'limit_point'
+    assert isclose(350*results['load_factor'], 316, rel_tol=0.002)
+    assert _formed(results)[0] == ('aba', 'i')
 
-    pre = drift_trace[:slope_change_step + 1]
-    post = drift_trace[slope_change_step:]
 
-    # Fit a straight line to each branch and verify both branches are strongly linear.
-    # High R^2 on each side plus different slopes is our automated bilinear check.
-    x_pre = np.arange(len(pre), dtype=float)
-    fit_pre = np.polyfit(x_pre, pre, 1)
-    pred_pre = fit_pre[0]*x_pre + fit_pre[1]
-    r2_pre = 1 - np.sum((pre - pred_pre)**2)/np.sum((pre - np.mean(pre))**2)
+def _portal_frame():
+    """The pinned-base portal frame of Examples 9.6 and 10.5."""
 
-    x_post = np.arange(len(post), dtype=float)
-    fit_post = np.polyfit(x_post, post, 1)
-    pred_post = fit_post[0]*x_post + fit_post[1]
-    r2_post = 1 - np.sum((post - pred_post)**2)/np.sum((post - np.mean(post))**2)
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 36)
+    model.add_steel_section('W10x45', 13.3, 53.4, 248, 1.51, 20.3, 54.9, 'Steel')
+    model.add_steel_section('W27x84', 24.8, 106, 2850, 2.81, 33.2, 244, 'Steel')
+    for name, x, y in (('a', 0, 0), ('f', 0, 144), ('b', 0, 288), ('c', 240, 288),
+                       ('d', 720, 288), ('g', 720, 144), ('e', 720, 0)):
+        model.add_node(name, x, y, 0)
+    model.def_support('a', True, True, False, False, False, False)
+    model.def_support('e', True, True, False, False, False, False)
+    _planar(model)
+    model.add_member('ab', 'a', 'b', 'Steel', 'W10x45')
+    model.add_member('ed', 'e', 'd', 'Steel', 'W10x45')
+    model.add_member('bc', 'b', 'c', 'Steel', 'W27x84')
+    model.add_member('cd', 'c', 'd', 'Steel', 'W27x84')
+    return model
 
-    # Both sides should be near-linear, and post-kink slope should be steeper than pre-kink slope.
-    assert r2_pre > 0.99
-    assert r2_post > 0.99
-    assert fit_post[0] > fit_pre[0]
 
-    # 3) Check displacement just before slope change.
-    assert 3.0 < drift_trace[slope_change_step] < 4.0
+def _example_10_5(P_Delta):
+    """The portal frame of Example 10.5 with its loads, analyzed by pushover."""
 
-    # 4) Check final displacement at end of the trace.
-    assert 5.0 < drift_trace[-1] < 6.0
+    model = _portal_frame()
+    model.add_node_load('b', 'FX', 6, 'Push')
+    model.add_node_load('c', 'FY', -60, 'Push')
+    model.add_node_load('d', 'FY', -120, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': 0.005})
+    model.analyze_pushover(push_combo='Pushover', P_Delta=P_Delta, check_stability=False, log=False)
+    return model, model.pushover_results('Primary')
+
+
+def test_example_10_5():
+    """Example 10.5: first-order inelastic analysis of a portal frame."""
+
+    model, results = _example_10_5(P_Delta=False)
+
+    assert results['status'] == 'mechanism'
+    assert isclose(results['load_factor'], 0.972, abs_tol=0.002)
+
+    # Hinges form first at `d` (top of the right column), then at `c` (under the load)
+    assert _formed(results)[0] == ('edb', 'j')
+    assert ('bca', 'j') in _formed(results)[1:]
+
+    # Moments when the mechanism forms
+    f_bc = model.members['bc'].sub_members['bca'].f_nonlin['Primary']
+    f_cd = model.members['cd'].sub_members['cda'].f_nonlin['Primary']
+    assert abs(f_bc[5]) < 30                         # at b: 14 in the text
+    assert isclose(abs(f_bc[11]), 8783, rel_tol=0.002)  # at c
+    assert isclose(abs(f_cd[11]), 1665, rel_tol=0.002)  # at d
+
+
+def test_example_10_5_second_order():
+    """Example 10.5: second-order inelastic analysis of a portal frame. The text notes that the
+    hinges form at the same locations as in the first-order analysis, and that the P-Delta effect
+    reduces the load carrying capacity by 12%."""
+
+    model, results = _example_10_5(P_Delta=True)
+
+    assert results['status'] == 'limit_point'
+    assert isclose(results['load_factor'], 0.848, abs_tol=0.002)
+
+    # Hinges form first at `d` (top of the right column), then at `c` (under the load)
+    assert _formed(results)[0] == ('edb', 'j')
+    assert ('bca', 'j') in _formed(results)[1:]
+
+    # Moments at the limit load
+    f_bc = model.members['bc'].sub_members['bca'].f_nonlin['Primary']
+    f_cd = model.members['cd'].sub_members['cda'].f_nonlin['Primary']
+    assert isclose(abs(f_bc[5]), 1831, rel_tol=0.01)    # at b
+    assert isclose(abs(f_bc[11]), 8783, rel_tol=0.002)  # at c
+    assert isclose(abs(f_cd[11]), 1720, rel_tol=0.002)  # at d
+
+
+def _two_bay_frame(P_Delta, P=350.0):
+    """The fixed-base, two-bay frame of Example 10.6 with its loads, analyzed by pushover."""
+
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 36)
+    model.add_steel_section('W10x45', 13.3, 53.4, 248, 1.51, 20.3, 54.9, 'Steel')
+    model.add_steel_section('W27x84', 24.8, 106, 2850, 2.81, 33.2, 244, 'Steel')
+    for name, x in (('a', 0), ('c', 240), ('e', 720)):
+        model.add_node(name, x, 0, 0)
+        model.add_node(name + 'm', x, 144, 0)
+    model.add_node('b', 0, 288, 0)
+    model.add_node('d', 240, 288, 0)
+    model.add_node('f', 720, 288, 0)
+    for name in 'ace':
+        model.def_support(name, True, True, False, False, False, True)
+    _planar(model)
+    model.add_member('ab', 'a', 'b', 'Steel', 'W10x45')
+    model.add_member('cd', 'c', 'd', 'Steel', 'W10x45')
+    model.add_member('ef', 'e', 'f', 'Steel', 'W10x45')
+    model.add_member('bd', 'b', 'd', 'Steel', 'W27x84')
+    model.add_member('df', 'd', 'f', 'Steel', 'W27x84')
+    model.add_node_load('b', 'FX', 0.1*P, 'Push')
+    model.add_node_load('d', 'FY', -P, 'Push')
+    model.add_node_load('f', 'FY', -0.5*P, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': 0.0025})
+    model.analyze_pushover(push_combo='Pushover', P_Delta=P_Delta, check_stability=False, log=False)
+    return model, model.pushover_results('Primary')
+
+
+def test_example_10_6():
+    """Example 10.6: first-order inelastic analysis of a fixed-base, two-bay frame."""
+
+    model, results = _two_bay_frame(P_Delta=False)
+
+    assert results['status'] == 'mechanism'
+    assert isclose(350*results['load_factor'], 312, rel_tol=0.002)
+
+
+def test_example_10_6_second_order():
+    """Example 10.6: second-order inelastic analysis of a fixed-base, two-bay frame."""
+
+    model, results = _two_bay_frame(P_Delta=True)
+
+    assert results['status'] == 'limit_point'
+    assert isclose(350*results['load_factor'], 270, rel_tol=0.01)
+
+
+def test_example_10_7():
+    """Example 10.7: second-order inelastic analysis of a frame with a gravity preload, pushed
+    laterally by a load H."""
+
+    H = 20.0
+    model = FEModel3D()
+    model.add_material('Col', E, G, 0.3, 0, 56.2)
+    model.add_material('Bm', E, G, 0.3, 0, 38.6)
+    model.add_steel_section('W5x18.5', 5.45, 9.32, 25.4, 0.3, 5.0, 11.4, 'Col')
+    model.add_steel_section('S10x25.4', 7.38, 6.79, 122.1, 0.6, 2.5, 28.0, 'Bm')
+    for name, x, y in (('a', 0, 0), ('am', 0, 52.5), ('b', 0, 105), ('e', 49, 105),
+                       ('f', 130, 105), ('c', 179, 105), ('dm', 179, 52.5), ('d', 179, 0)):
+        model.add_node(name, x, y, 0)
+    model.def_support('a', True, True, False, False, False, True)
+    model.def_support('d', True, True, False, False, False, True)
+    _planar(model)
+    model.add_member('ab', 'a', 'b', 'Col', 'W5x18.5')
+    model.add_member('dc', 'd', 'c', 'Col', 'W5x18.5')
+    model.add_member('be', 'b', 'e', 'Bm', 'S10x25.4')
+    model.add_member('ef', 'e', 'f', 'Bm', 'S10x25.4')
+    model.add_member('fc', 'f', 'c', 'Bm', 'S10x25.4')
+    for name in 'ef':
+        model.add_node_load(name, 'FY', -20, 'Grav')
+    for name in 'bc':
+        model.add_node_load(name, 'FY', -60, 'Grav')
+    model.add_node_load('c', 'FX', H, 'Push')
+    model.add_load_combo('Primary', {'Grav': 1})
+    model.add_load_combo('Pushover', {'Push': 0.0025})
+    model.analyze_pushover(push_combo='Pushover', P_Delta=True, check_stability=False, log=False)
+    results = model.pushover_results('Primary')
+
+    assert results['status'] == 'limit_point'
+    assert isclose(H*results['load_factor'], 15.7, rel_tol=0.01)
+
+    # Hinges form at `c`, then the base of column `dc`, then the base of column `ab`
+    assert _formed(results)[:3] == [('dcb', 'j'), ('dca', 'i'), ('aba', 'i')]
+
+    # Moments at the limit load
+    f = {name: model.members[name].sub_members[name + 'a'].f_nonlin['Primary'] for name in ('ab', 'dc', 'be', 'ef', 'fc')}
+    assert isclose(abs(f['fc'][11]), 546, rel_tol=0.02)   # c
+    assert isclose(abs(f['be'][11]), 1078, rel_tol=0.02)  # e
+    assert isclose(abs(f['ef'][11]), 674, rel_tol=0.02)   # f
+    assert isclose(abs(f['ab'][5]), 564, rel_tol=0.02)    # a
+    assert isclose(abs(f['dc'][5]), 546, rel_tol=0.02)    # d
+
+
+def _gable_frame(P_Delta, LF=2.5):
+    """The gable frame of Example 10.8 with its loads, analyzed by pushover.
+
+    The text's results correspond to four elements per rafter, so each rafter has three
+    intermediate nodes.
+    """
+
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 50)
+    model.add_steel_section('W30x108', 31.7, 146, 4470, 4.99, 43.9, 346, 'Steel')
+    for name, x, y in (('a', 0, 0), ('am', 0, 120), ('b', 0, 240), ('c', 600, 420),
+                       ('d', 1200, 240), ('em', 1200, 120), ('e', 1200, 0)):
+        model.add_node(name, x, y, 0)
+    for k, x in enumerate((150, 300, 450)):
+        model.add_node(f'bc{k}', x, 240 + 0.3*x, 0)
+        model.add_node(f'cd{k}', 1200 - x, 240 + 0.3*x, 0)
+    model.def_support('a', True, True, False, False, False, False)
+    model.def_support('e', True, True, False, False, False, False)
+    _planar(model)
+    model.add_member('ab', 'a', 'b', 'Steel', 'W30x108')
+    model.add_member('ed', 'e', 'd', 'Steel', 'W30x108')
+    model.add_member('bc', 'b', 'c', 'Steel', 'W30x108')
+    model.add_member('cd', 'c', 'd', 'Steel', 'W30x108')
+
+    # 1.2 k/ft (0.1 k/in) on the horizontal projection is 0.1*cos(slope) per inch of rafter
+    w = -0.1*np.cos(np.arctan(0.3))*LF
+    for name in ('bc', 'cd'):
+        model.add_member_dist_load(name, 'FY', w, w, case='Push')
+    model.add_node_load('b', 'FX', 25*LF, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': 0.004})
+    model.analyze_pushover(push_combo='Pushover', P_Delta=P_Delta, check_stability=False, log=False)
+    return model, model.pushover_results('Primary')
+
+
+def test_example_10_8():
+    """Example 10.8: first-order inelastic analysis of a gable frame with distributed rafter loads."""
+
+    model, results = _gable_frame(P_Delta=False)
+
+    assert results['status'] == 'mechanism'
+    assert isclose(2.5*results['load_factor'], 2.13, rel_tol=0.01)
+
+
+def test_example_10_8_second_order():
+    """Example 10.8: second-order inelastic analysis of a gable frame with distributed rafter loads."""
+
+    model, results = _gable_frame(P_Delta=True)
+
+    assert results['status'] == 'limit_point'
+    assert isclose(2.5*results['load_factor'], 1.86, rel_tol=0.01)
+
+
+def test_second_order_pushover_restores_node_coordinates():
+    """A second-order pushover moves the nodes while it runs, but must leave the user's model
+    geometry exactly as it was built."""
+
+    model, results = _example_10_5(P_Delta=True)
+
+    expected = {'a': (0, 0), 'f': (0, 144), 'b': (0, 288), 'c': (240, 288),
+                'd': (720, 288), 'g': (720, 144), 'e': (720, 0)}
+    for name, (X, Y) in expected.items():
+        node = model.nodes[name]
+        assert (node.X, node.Y, node.Z) == (X, Y, 0), name
+
+
+def test_second_order_traces_use_original_geometry():
+    """Traces are evaluated on the user's original geometry, so a trace taken at a member's full
+    length still works while a second-order pushover has the nodes at their deformed positions."""
+
+    model = _portal_frame()
+    model.add_node_load('b', 'FX', 6, 'Push')
+    model.add_node_load('c', 'FY', -60, 'Push')
+    model.add_node_load('d', 'FY', -120, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': 0.005})
+
+    # Member `cd` runs from x = 240 to x = 720, so it is 480 long
+    traces = {'M_d': lambda combo_name: model.members['cd'].moment('Mz', x=480.0, combo_name=combo_name)}
+    model.analyze_pushover(push_combo='Pushover', P_Delta=True, check_stability=False, log=False, traces=traces)
+
+    assert model.pushover_results('Primary')['status'] == 'limit_point'
+    trace = model._pushover_traces['Primary']['M_d']
+    assert isclose(trace[-1], model.members['cd'].moment('Mz', x=480.0, combo_name='Primary'), rel_tol=1e-9)
+
+
+def _cantilever(sign):
+    """A W12x65 cantilever with a tip load of 1.5 times its plastic collapse load, Mp/L."""
+
+    L = 120.0
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 50)
+    model.add_steel_section('W12x65', 19.1, 174, 533, 2.18, 44.1, 96.8, 'Steel')
+    model.add_node('A', 0, 0, 0)
+    model.add_node('B', L, 0, 0)
+    model.def_support('A', True, True, True, True, True, True)
+    model.def_support('B', False, False, True, True, True, False)
+    model.add_member('M', 'A', 'B', 'Steel', 'W12x65')
+    Mp = 50*96.8
+    model.add_node_load('B', 'FY', sign*1.5*Mp/L, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': 0.01})
+    model.analyze_pushover(push_combo='Pushover', check_stability=False, log=False)
+    return model, model.pushover_results('Primary'), Mp
+
+
+def test_cantilever_mechanism_in_both_directions():
+    """A single hinge at the fixed end is a mechanism, whichever way the moment acts."""
+
+    for sign in (1, -1):
+        model, results, Mp = _cantilever(sign)
+        assert results['status'] == 'mechanism', f'sign {sign}'
+        assert isclose(results['load_factor'], 1/1.5, rel_tol=0.001), f'sign {sign}'
+        M = model.members['M'].sub_members['Ma'].f_nonlin['Primary'][5]
+        assert isclose(abs(M), Mp, rel_tol=0.001), f'sign {sign}'
+
+
+def test_enforced_displacement_is_not_reapplied():
+    """An enforced support displacement in the primary combination is applied once, not once per
+    pushover step."""
+
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 50)
+    model.add_steel_section('W12x65', 19.1, 174, 533, 2.18, 44.1, 96.8, 'Steel')
+    model.add_node('A', 0, 0, 0)
+    model.add_node('B', 240, 0, 0)
+    model.def_support('A', True, True, True, True, True, True)
+    model.def_support('B', False, True, True, True, False, False)
+    model.add_member('M', 'A', 'B', 'Steel', 'W12x65')
+    model.def_node_disp('B', 'DY', -0.05)
+    model.add_node_load('B', 'FX', 1, 'Push')
+    model.add_load_combo('Primary', {'D': 1})
+    model.add_load_combo('Pushover', {'Push': 0.1})
+    model.analyze_pushover(push_combo='Pushover', check_stability=False, log=False)
+
+    assert isclose(model.nodes['B'].DY['Primary'], -0.05, rel_tol=1e-6)
+
+
+def test_elastic_P_Delta_pushover_matches_P_Delta_analysis():
+    """With a gravity preload and an elastic column, a P-Delta pushover should give the same sway
+    as Pynite's static P-Delta analysis."""
+
+    def column():
+        model = FEModel3D()
+        model.add_material('Steel', E, G, 0.3, 0, 1e9)  # High yield stress to stay elastic
+        model.add_steel_section('W12x65', 19.1, 174, 533, 2.18, 44.1, 96.8, 'Steel')
+        model.add_node('A', 0, 0, 0)
+        model.add_node('B', 0, 240, 0)
+        model.def_support('A', True, True, True, True, True, True)
+        model.def_support('B', False, False, True, True, True, False)
+        model.add_member('C', 'A', 'B', 'Steel', 'W12x65')
+        model.add_node_load('B', 'FY', -400, 'D')
+        return model
+
+    pushover = column()
+    pushover.add_node_load('B', 'FX', 5, 'Push')
+    pushover.add_load_combo('Primary', {'D': 1})
+    pushover.add_load_combo('Pushover', {'Push': 0.1})
+    pushover.analyze_pushover(push_combo='Pushover', P_Delta=True, check_stability=False, log=False)
+
+    static = column()
+    static.add_node_load('B', 'FX', 5, 'D')
+    static.add_load_combo('Combo 1', {'D': 1})
+    static.analyze_PDelta(check_stability=False)
+
+    assert isclose(pushover.nodes['B'].DX['Primary'], static.nodes['B'].DX['Combo 1'], rel_tol=0.001)
 
 
 def test_load_step_ratio_detects_yield_overshoot():
@@ -232,8 +496,5 @@ def test_load_step_ratio_detects_yield_overshoot():
     assert 0.0 < tau < 1.0
     assert 0.60 < tau < 0.75
 
-
 if __name__ == '__main__':
-
-    test_plastic_beam()
-    test_moment_frame_pushover_example()
+    test_example_8_6()

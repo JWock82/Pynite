@@ -72,10 +72,10 @@ class TestSection(unittest.TestCase):
         test_section = TestSection(self.model, 'Test', 9.13, 37.1, 110, 0.536)
         gradient = test_section.G(100, 50, 25)
         
-        # Gradient should be a 3x1 array
-        self.assertEqual(gradient.shape, (3, 1))
-        # Values should be numerical approximations of derivatives
-        self.assertGreater(gradient[0, 0], 0)  # Positive derivative for fx
+        # Gradient should be a 6x1 array in member end-force order [fx, fy, fz, mx, my, mz]
+        self.assertEqual(gradient.shape, (6, 1))
+        # Values should be numerical approximations of the derivatives 2*f/1000
+        np.testing.assert_allclose(gradient.flatten(), [0.2, 0, 0, 0, 0.1, 0.05], rtol=1e-6)
 
 
 class TestSteelSection(unittest.TestCase):
@@ -124,15 +124,15 @@ class TestSteelSection(unittest.TestCase):
         phi = section.Phi(fx=200, my=500, mz=1000)
         self.assertGreater(phi, 1.0)
 
-    def test_steel_section_gradient_elastic(self):
-        """Test gradient calculation when section is elastic."""
+    def test_steel_section_gradient_sign(self):
+        """Test that the gradient takes the sign of each force, since Phi uses their magnitudes."""
         section = SteelSection(
             self.model, 'W8x31', 9.13, 37.1, 110, 0.536, 14.1, 30.4, 'Steel'
         )
-        # Small loads should result in zero gradient
-        gradient = section.G(fx=10, my=5, mz=5)
+        gradient = section.G(fx=200, my=500, mz=1000)
+        gradient_reversed = section.G(fx=-200, my=-500, mz=-1000)
         self.assertEqual(gradient.shape, (6, 1))
-        np.testing.assert_array_almost_equal(gradient, np.zeros((6, 1)))
+        np.testing.assert_allclose(gradient_reversed, -gradient)
 
     def test_steel_section_gradient_plastic(self):
         """Test gradient calculation when section is plastic."""

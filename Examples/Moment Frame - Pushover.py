@@ -1,6 +1,13 @@
+"""
+Pushover analysis of a portal frame.
+
+This is the frame of Example 10.5 of `Matrix Structural Analysis, 2nd Edition` (McGuire,
+Gallagher & Ziemian), pushed until it can carry no more load using a second-order (P-Delta)
+analysis. The text reports a second-order limit load factor of 0.848.
+"""
+
 from Pynite.FEModel3D import FEModel3D
 
-# Example 10.5 from Matrix Analysis of Structures, 2nd Edition by William McGuire, Richard H. Gallagher, and Ronald D. Ziemian
 # Units in this example are in feet and kips
 
 # Create a new finite element model
@@ -60,10 +67,13 @@ frame.def_support('e', True, True, True, True, True, False)  # Pinned support at
 frame.def_support('b', False, False, True, False, False, False)  # Out-of-plane support at node b
 frame.def_support('d', False, False, True, False, False, False)  # Out-of-plane support at node b
 
-# Define the final pushover load pattern
-frame.add_node_load('b', 'FX', 0.88*6, 'Push')    # 6 kips of horizontal load at node b
-frame.add_node_load('c', 'FY', 0.88*-60, 'Push')  # 60 kips of vertical load at node c
-frame.add_node_load('d', 'FY', 0.88*-120, 'Push') # 120 kips of vertical load at node d
+# Define the final pushover load pattern. These loads are more than the frame can carry, so the
+# analysis will find the fraction of them at which it stops being able to resist more. Expect the
+# first plastic hinge to form at d (the top of the right column) at about 74% of these loads, and
+# the limit load to be reached at about 85% when a second hinge forms at c (under the 60 kip load).
+frame.add_node_load('b', 'FX', 6, 'Push')    # 6 kips of horizontal load at node b
+frame.add_node_load('c', 'FY', -60, 'Push')  # 60 kips of vertical load at node c
+frame.add_node_load('d', 'FY', -120, 'Push') # 120 kips of vertical load at node d
 
 # Define load combinations
 # At least one primary elastic combo is required for pushover analysis to have a base case to apply pushover loads to. In this case, the Primary combo has no loads in it, so the pushover loads will be applied to an initially unloaded structure.
@@ -83,12 +93,25 @@ frame.add_load_combo('Pushover', {'Push': 0.01})
 # analysis intended to help visualize the progression of key response quantities.
 traces = {
     'Node d Drift': lambda combo_name: frame.nodes['d'].DX[combo_name]*12,
-    'Moment at c:': lambda combo_name: frame.members['bd'].moment('Mz', x=20.0, combo_name=combo_name),
-    'Moment at d:': lambda combo_name: frame.members['bd'].moment('Mz', x=60.0, combo_name=combo_name),
+    'Moment at c': lambda combo_name: frame.members['bd'].moment('Mz', x=20.0, combo_name=combo_name),
+    'Moment at d': lambda combo_name: frame.members['bd'].moment('Mz', x=60.0, combo_name=combo_name),
 }
 
 # Analyze the model
 frame.analyze_pushover(log=True, push_combo='Pushover', traces=traces, P_Delta=True)
+
+# Get a summary of the pushover analysis. `load_factor` is the fraction of the pushover loads that
+# was applied, so for a structure that collapsed it is the collapse load factor.
+# Hinge locations are reported by sub-member name. Pynite splits each member into sub-members at
+# its internal nodes, named in order along the member: beam `bd` becomes `bda` (b to h), `bdb`
+# (h to c), `bdc` (c to i) and `bdd` (i to d). So `bdb j-end` and `bdc i-end` are both at c, and
+# `edb j-end` is at d, the top of column `ed`.
+results = frame.pushover_results('Primary')
+print(f"Status: {results['status']}")
+print(f"Load factor reached: {results['load_factor']:.3f}")
+for event in results['hinge_events']:
+    print(f"  Hinge {event['event']} at member {event['member']} {event['end']}-end, "
+          f"load factor {event['load_factor']:.3f}")
 
 from Pynite.Visualization import Renderer
 rndr = Renderer(frame)
@@ -98,5 +121,5 @@ rndr.render_model()
 
 # Plot the trace of node d's drift throughout the pushover analysis
 frame.plot_pushover_trace('Node d Drift', combo_name='Primary')
-frame.plot_pushover_trace('Moment at c:', combo_name='Primary')
-frame.plot_pushover_trace('Moment at d:', combo_name='Primary')
+frame.plot_pushover_trace('Moment at c', combo_name='Primary')
+frame.plot_pushover_trace('Moment at d', combo_name='Primary')

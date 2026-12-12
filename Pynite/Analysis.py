@@ -4,10 +4,11 @@ from math import isclose
 
 import warnings
 
-from numpy import array, zeros, subtract, matmul, asarray, isfinite
+from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack
 from numpy.linalg import solve, norm, LinAlgError
 
 from Pynite.LoadCombo import LoadCombo
+from Pynite.Section import PLASTIC_TOL
 
 if TYPE_CHECKING:
     from Pynite.FEModel3D import FEModel3D
@@ -470,13 +471,174 @@ def _PDelta(model: FEModel3D, combo_name: str, P1: NDArray[float64], FER1: NDArr
     model.solution = 'P-Delta'
 
 
-def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], Delta_FER2: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30) -> float:
+class PushoverLimitReached(Exception):
+    """Raised internally by the pushover solver when the structure can resist no further load.
+
+    This is an expected outcome of a pushover analysis (it is usually the result being sought),
+    not an error. `FEModel3D.analyze_pushover` catches it, records the load at which it happened,
+    and ends the analysis of that load combination gracefully.
+
+    :ivar kind: 'mechanism' when plastic hinges have formed a collapse mechanism,
+                'limit_point' when the structure has reached a stability limit point (its
+                tangent stiffness has vanished or become negative), or 'unstable' when the
+                stiffness matrix could not be solved at all.
+    :ivar stiffness_ratio: The current stiffness parameter (tangent stiffness along the pushover
+                           load pattern relative to the initial tangent stiffness), when known.
+    """
+
+    def __init__(self, kind: str, message: str, stiffness_ratio: float | None = None) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.stiffness_ratio = stiffness_ratio
+
+
+def _sub_members(model: FEModel3D):
+    """Yields every sub-member in the model.
+
+    Pynite splits each physical member into sub-members wherever another node lies along its
+    length. The sub-members are the actual finite elements used in the analysis, so plastic hinges
+    form at sub-member ends (which is why intermediate nodes control where hinges can form).
+    """
+    for phys_member in model.members.values():
+        yield from phys_member.sub_members.values()
+
+
+def _pushover_K11(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, D1_indices: list[int], D2_indices: list[int], log: bool, sparse: bool, check_stability: bool, P_Delta: bool):
+    """Returns the partitioned tangent stiffness matrix `[K11]` for a pushover load step:
+    the elastic stiffness, plus the plastic reduction matrix, plus (optionally) the geometric
+    stiffness. `[K12]` is not needed because enforced displacements do not change during the
+    pushover steps.
+
+    The "tangent" stiffness is the structure's stiffness in its current state, for the next small
+    load increment only. It changes from step to step as hinges form and axial forces change.
+
+    "Partitioned" means the degrees of freedom are split into two groups: the free ones, whose
+    displacements are unknown (`D1`), and the supported ones, whose displacements are known
+    (`D2`). `[K11]` relates loads to displacements at the free degrees of freedom only, which is
+    the part of the matrix needed to solve for the unknown displacements.
+    """
+
+    if log: print('- Calculating elastic stiffness matrix [Ke]')
+    Ke11 = _partition(model, model.Ke(combo_name, log, check_stability, sparse), D1_indices, D2_indices)[0]
+
+    # The plastic reduction matrix (Equation 10.16) is negative. Added to the elastic stiffness,
+    # it removes the stiffness that would let a plastic hinge pick up more force than its yield
+    # surface allows, while still letting the hinge rotate (and stretch) freely along the surface.
+    # Members with no plastic hinges contribute nothing to it.
+    if log: print('- Calculating plastic reduction matrix [Km]')
+    Km11 = _partition(model, model.Km(combo_name, push_combo, step_num, log, sparse), D1_indices, D2_indices)[0]
+
+    if sparse:
+        # The matrices are in `coo` format from construction. Convert them to `csr` format for
+        # efficient arithmetic.
+        K11 = Ke11.tocsr() + Km11.tocsr()
+    else:
+        K11 = Ke11 + Km11
+
+    # Add geometric stiffness if second-order effects were requested. Note that `combo_name` is
+    # the primary load combination the pushover load is being added to. The axial forces used to
+    # build `[Kg]` are the accumulated nonlinear member forces stored under that combination.
+    if P_Delta:
+        if log: print('- Calculating geometric stiffness matrix [Kg]')
+        Kg11 = _partition(model, model.Kg(combo_name, log, sparse, False), D1_indices, D2_indices)[0]
+        K11 = K11 + (Kg11.tocsr() if sparse else Kg11)
+
+    return K11
+
+
+def _check_pushover_stiffness(model: FEModel3D, combo_name: str, Delta_P: NDArray[float64], Delta_D1: NDArray[float64], P_Delta: bool, mechanism_tol: float) -> None:
+    """Checks the tangent stiffness of the structure along the pushover load pattern, and raises
+    `PushoverLimitReached` if the structure can resist no further load.
+
+    The check uses the "current stiffness parameter" of Equation 12.26 (Section 12.4.1) of
+    `Matrix Structural Analysis, 2nd Edition`, which the text attributes to Bergan et al.
+    ("Solution Techniques for Nonlinear Finite Element Problems," Intl. J. Num. Meth. in Engr.,
+    Vol. 12, 1978):
+
+        S_i = {dD_1}^T{P_ref} / {dD_i}^T{P_ref}
+
+    Here it is computed as the stiffness along the load pattern, `|dP|^2 / (dP . dD)`, divided by
+    its value on the first pushover step. This is the same quantity normalized for the size of the
+    load step, which is needed because steps are cut back so that plastic hinges form at the end
+    of a step. S starts at 1, falls as the structure softens, and, as the text notes, becomes zero
+    at a limit point (except at bifurcation points). A negative value means the structure is past
+    a limit point.
+
+    The text uses S to size load increments (Equation 12.27) and detects limit points by loss of
+    positive definiteness of the stiffness matrix (Section 12.7). Declaring collapse when S falls
+    below `mechanism_tol` is Pynite's own criterion, not the text's. It is used because the small
+    residual stiffness kept at plastic hinges (`Pynite.Member3D.RESIDUAL_HINGE_STIFFNESS`, per
+    footnote 5 of Section 12.7) keeps the stiffness matrix technically positive definite at a
+    first-order mechanism.
+    """
+
+    Delta_P = asarray(Delta_P, dtype=float).reshape(-1)
+    Delta_D1 = asarray(Delta_D1, dtype=float).reshape(-1)
+
+    # Treat the whole structure as a single spring loaded along the pushover pattern. Its
+    # stiffness is load/displacement, measured in the direction of the load:
+    #   load_norm = dP . dP  (the size of the load increment, squared)
+    #   work      = dP . dD  (the load increment times the displacement it caused, summed over
+    #                         every degree of freedom; proportional to the work done by the load)
+    #   k = load_norm/work   (the effective stiffness along the load pattern)
+    load_norm = float(Delta_P @ Delta_P)
+    work = float(Delta_P @ Delta_D1)
+
+    # A load increment with no load on the free degrees of freedom (for example, a pushover made
+    # up entirely of enforced displacements) carries no stiffness information
+    if load_norm == 0.0:
+        return
+
+    # Zero or negative work means the structure deflected against the direction it was pushed, or
+    # not at all. A structure in that state can't carry any more of this load pattern.
+    if work <= 0.0:
+        k0 = model._pushover_k0.get(combo_name)
+        raise PushoverLimitReached(
+            'limit_point',
+            'the structure reached a stability limit point (its tangent stiffness along the '
+            'pushover load pattern is no longer positive)',
+            stiffness_ratio=(load_norm/work)/k0 if (k0 and work != 0.0) else None)
+
+    k = load_norm/work
+
+    # The first pushover step sets the reference stiffness
+    k0 = model._pushover_k0.get(combo_name)
+    if k0 is None:
+        model._pushover_k0[combo_name] = k
+        return
+
+    # Compare the current stiffness to the initial stiffness. A small ratio means the structure
+    # has almost no stiffness left against this load pattern. Without P-Delta that can only be
+    # caused by plastic hinges (a mechanism); with P-Delta it may also be instability, so it is
+    # reported as a limit point.
+    ratio = k/k0
+    if ratio < mechanism_tol:
+        kind = 'limit_point' if P_Delta else 'mechanism'
+        description = ('the structure reached a stability limit point' if P_Delta
+                       else 'plastic hinges formed a collapse mechanism')
+        raise PushoverLimitReached(
+            kind,
+            f'{description} (its tangent stiffness along the pushover load pattern dropped to '
+            f'{ratio:.2e} of its initial value)',
+            stiffness_ratio=ratio)
+
+
+def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], Delta_FER2: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0) -> float:
     """Apply one trial pushover increment and retry it until the step is valid.
 
-    The trial state is checked for tension/compression-only status changes, plastic
-    load reversals, and yield-surface overshoot. Invalid trials are rolled back and
-    the increment is reduced before the step is solved again. A valid trial commits
-    its displacement and nonlinear member-force changes.
+    This follows the plastic hinge method of Chapters 10 and 12 of `Matrix Structural Analysis,
+    2nd Edition`. Each trial is checked, in this order, for:
+
+    1. Tension/compression-only status changes. The step is repeated with the new status.
+    2. Plastic hinges unloading elastically (a negative plastic deformation magnitude, `lambda`,
+       Section 10.2.1). The step is repeated with those ends treated as elastic.
+    3. A force point crossing the yield surface (a new hinge forming, Section 12.6). The
+       increment is reduced so the hinge forms at the end of the step.
+
+    Invalid trials are rolled back before the step is solved again. A valid trial commits its
+    displacement and member force changes. In a second-order (`P_Delta`) analysis, the nodes are
+    then moved to their deformed positions and the member forces rotated to match, so the next
+    step starts from the deformed shape (Section 12.5).
 
     :param model: The finite-element model being analyzed.
     :param combo_name: The primary load combination receiving the increment.
@@ -487,397 +649,329 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
     :param Delta_FER2: Partitioned known-DOF fixed-end reaction increment.
     :param D1_indices: Global indices of the unknown degrees of freedom.
     :param D2_indices: Global indices of the known degrees of freedom.
-    :param D2: Known/enforced displacement vector.
+    :param D2: Known/enforced displacement vector. Enforced displacements are applied in full by
+               the primary load combination's preload, so they do not change during the pushover
+               steps. This argument is only used for its shape.
     :param log: Whether to print progress messages. Defaults to ``True``.
     :param sparse: Whether to use sparse matrix operations. Defaults to ``True``.
     :param check_stability: Whether to check stiffness-matrix stability.
     :param tol: Tolerance for tension/compression-only convergence checks.
     :param P_Delta: Whether to include geometric stiffness effects.
     :param max_iter: Maximum number of retries allowed for this step.
+    :param mechanism_tol: The structure is considered to have collapsed when its tangent stiffness
+                          along the pushover load pattern falls below this fraction of its
+                          initial value.
+    :param push_scale: The fraction of one full pushover increment (one application of
+                       `push_combo`) that `Delta_P1`, `Delta_FER1` and `Delta_FER2` represent.
+                       Used to scale each member's own fixed end reactions.
     :return: Fraction of the requested increment accepted after cutbacks.
+    :raises PushoverLimitReached: If the structure can resist no further load.
     :raises RuntimeError: If the step exceeds ``max_iter`` retries.
-    :raises ValueError: If the stiffness system is singular.
     """
 
-    # Run at least one iteration
-    iter_count = 0
-    tc_changed_last = False
-    reversal_locations_last = []
-    step_ratio = 1.0
+    # Enforced displacements (support settlements, etc.) are applied in full by the primary load
+    # combination before the pushover begins. They do not change during the pushover steps, so
+    # their increment is zero.
+    Delta_D2 = zeros(asarray(D2, dtype=float).shape)
 
-    # Run/rerun the load step until convergence occurs
+    # Every hinge starts each step free to continue plastic flow. Hinges found to be unloading are
+    # flagged below, and stay flagged (elastic) until the step is accepted.
+    for sub_member in _sub_members(model):
+        sub_member.i_reversal = False
+        sub_member.j_reversal = False
+
+    iter_count = 0
+    step_ratio = 1.0
+    last_reasons = []
+
+    # Each member's own local fixed end reactions for one full pushover increment. These must come
+    # from the member itself: the global fixed end reaction vector sums the contributions of every
+    # member framing into a node, so it cannot be used to recover a single member's end forces.
+    member_fer = {sub_member.name: sub_member.fer(push_combo) for sub_member in _sub_members(model)}
+
+    # The load step may need several attempts. Each attempt ("trial") is checked, and if anything
+    # changed during it (a hinge formed partway, a hinge unloaded, a tension-only member went
+    # slack), the trial is undone and the step is solved again with that change accounted for.
     while True:
 
-        # Ensure the maximum number of pushover iterations has not been exceeded on this load step
+        # Ensure the maximum number of retries has not been exceeded on this load step
         iter_count += 1
         if iter_count > max_iter:
-
-            # List the reasons for the pushover load step not converging
-            reasons = []
-            if tc_changed_last:
-                reasons.append('tension/compression-only status changes')
-            if reversal_locations_last:
-                reasons.append('plastic load reversal at ' + ', '.join(reversal_locations_last))
-            if not reasons:
-                reasons.append('non-convergent step validation checks')
-
-            # Raise an error indicating that the pushover load step did not converge
+            reasons = '; '.join(last_reasons) if last_reasons else 'non-convergent step validation checks'
             raise RuntimeError(
                 f"Pushover load step {step_num} for load combination '{combo_name}' did not converge "
-                f"after {max_iter} retries ({'; '.join(reasons)}). "
+                f"after {max_iter} retries ({reasons}). "
                 "Reduce the pushover increment, relax nonlinear demands, or increase max_iter."
             )
 
-        # Calculate the partitioned global stiffness matrices
-        # Sparse solver
-        if sparse == True:
+        # Form the tangent stiffness matrix for the current state of the structure
+        K11 = _pushover_K11(model, combo_name, push_combo, step_num, D1_indices, D2_indices, log, sparse, check_stability, P_Delta)
 
-            from scipy.sparse.linalg import spsolve
-
-
-            # Calculate the elastic stiffness matrix
-            if log: print('- Calculating elastic stiffness matrix [Ke]')
-            Ke11, Ke12, Ke21, Ke22 = _partition(model, model.Ke(combo_name, log, check_stability, sparse), D1_indices, D2_indices)
-
-            # Calculate the stiffness reduction matrix
-            if log: print('- Calculating plastic reduction matrix [Km]')
-            Km11, Km12, Km21, Km22 = _partition(model, model.Km(combo_name, push_combo, step_num, log, sparse), D1_indices, D2_indices)
-
-            # The stiffness matrices are in `coo` format from construction. They will be
-            # converted to `csr` format for efficient operations. The `+` operator
-            # performs matrix addition on `csr` matrices.
-            K11 = Ke11.tocsr() + Km11.tocsr()
-            K12 = Ke12.tocsr() + Km12.tocsr()
-            # K21 = Ke21.tocsr() + Km21.tocsr()  # This matrix is not used, but kept for theoretical completeness
-            # K22 = Ke22.tocsr() + Km22.tocsr()  # This matrix is not used, but kept for theoretical completeness
-
-            # Check if the user has requested the inclusion of geometric stiffness due to P-Delta effects
-            if P_Delta:
-                # The `combo_name` variable in the code below is not the name of the pushover load combination. Rather it is the name of the primary combination that the pushover load will be added to. Axial loads used to develop Kg are calculated from the displacements stored in `combo_name`.
-                if log: print('- Calculating geometric stiffness matrix [Kg]')
-                Kg11, Kg12, Kg21, Kg22 = _partition(model, model.Kg(combo_name, log, sparse, False), D1_indices, D2_indices)
-                K11 = K11 + Kg11.tocsr()
-                K12 = K12 + Kg12.tocsr()
-                # K21 = K21 + Kg21.tocsr()  # This matrix is not used, but kept for theoretical completeness
-                # K22 = K22 + Kg22.tocsr()  # This matrix is not used, but kept for theoretical completeness
-
-        # Dense solver
-        else:
-
-            # Initial stiffness matrix
-            if log: print('- Calculating elastic stiffness matrix [Ke]')
-            Ke11, Ke12, Ke21, Ke22 = _partition(model, model.Ke(combo_name, log, check_stability, sparse), D1_indices, D2_indices)
-
-            # Calculate the stiffness reduction matrix
-            if log: print('Calculating plastic reduction matrix [Km]')
-            Km11, Km12, Km21, Km22 = _partition(model, model.Km(combo_name, push_combo, step_num, log, sparse), D1_indices, D2_indices)
-
-            K11 = Ke11 + Km11
-            K12 = Ke12 + Km12
-            # K21 = Ke21 + Km21  # This matrix is not used, but kept for theoretical completeness
-            # K22 = Ke22 + Km22  # This matrix is not used, but kept for theoretical completeness
-
-            # Check if the user has requested the inclusion of geometric stiffness due to P-Delta effects
-            if P_Delta:
-                # The `combo_name` variable in the code below is not the name of the pushover load combination. Rather it is the name of the primary combination that the pushover load will be added to. Axial loads used to develop Kg are calculated from the displacements stored in `combo_name`.
-                if log: print('Calculating geometric stiffness matrix [Kg]')
-                Kg11, Kg12, Kg21, Kg22 = _partition(model, model.Kg(combo_name, log, sparse, False), D1_indices, D2_indices)
-                K11 = K11 + Kg11
-                K12 = K12 + Kg12
-                # K21 = K21 + Kg21  # This matrix is not used, but kept for theoretical completeness
-                # K22 = K22 + Kg22  # This matrix is not used, but kept for theoretical completeness
-
-        # Calculate the changes to the global displacement vector
+        # Solve [K11]{dD1} = {dP1} for the displacement increment at the free degrees of freedom.
+        # The load increment is the nodal loads minus the fixed end reactions from member loads
+        # (member loads are converted to equivalent nodal loads this way). `step_ratio` shrinks
+        # the increment when an earlier trial found a hinge forming partway through it.
         if log: print('- Calculating changes to the global displacement vector')
+        Delta_P = step_ratio*subtract(Delta_P1, Delta_FER1)
         if K11.shape == (0, 0):
             # All displacements are known, so D1 is an empty vector
-            Delta_D1 = []
+            Delta_D1 = zeros((0, 1))
         else:
             try:
-                # Calculate the change in the displacements Delta_D1
-                if sparse == True:
-                    # The partitioned stiffness matrix is already in `csr` format. The `@`
-                    # operator performs matrix multiplication on sparse matrices.
-                    Delta_D1 = spsolve(K11.tocsr(), subtract(subtract(step_ratio*Delta_P1, step_ratio*Delta_FER1), K12.tocsr() @ D2))
-                    Delta_D1 = Delta_D1.reshape(len(Delta_D1), 1)
+                if sparse:
+                    from scipy.sparse.linalg import spsolve
+                    with warnings.catch_warnings():
+                        # A singular matrix is reported below as an unstable structure
+                        warnings.simplefilter('ignore')
+                        Delta_D1 = spsolve(K11.tocsr(), Delta_P)
+                    Delta_D1 = asarray(Delta_D1).reshape(-1, 1)
                 else:
-                    # The partitioned stiffness matrix is in `csr` format. It will be
-                    # converted to a 2D dense array for mathematical operations.
-                    Delta_D1 = solve(K11, subtract(subtract(step_ratio*Delta_P1, step_ratio*Delta_FER1), K12 @ D2))
+                    Delta_D1 = solve(K11, Delta_P)
+            # A singular (or nearly singular) stiffness matrix means the structure has no stiffness
+            # against some pattern of movement: it has become unstable
+            except (LinAlgError, RuntimeError, ValueError) as exc:
+                raise PushoverLimitReached('unstable', f'the stiffness matrix became singular ({exc})') from exc
 
-            except:
-                # Return out of the method if 'K' is singular and provide an error message
-                raise ValueError('The structure is unstable. Unable to proceed any further with analysis.')
+            if not isfinite(Delta_D1).all():
+                raise PushoverLimitReached('unstable', 'the stiffness matrix became singular')
 
-        # Tentatively apply the load step so step-validation checks see the current state.
-        _sum_displacements(model, Delta_D1, D2, D1_indices, D2_indices, model.load_combos[combo_name])
+        # Stop if the structure has no stiffness left to resist the pushover load
+        _check_pushover_stiffness(model, combo_name, Delta_P, Delta_D1, P_Delta, mechanism_tol)
 
-        # Assume no need to rerun this load step until one of the validation checks says otherwise.
-        run_step = False
-        tc_changed = False
-        reversal = False
-        reversal_locations = []
+        # Tentatively add the displacement increment to the model's displacements, so the checks
+        # below see the structure in its deflected state. It is removed again if the trial fails.
+        _sum_displacements(model, Delta_D1, Delta_D2, D1_indices, D2_indices, model.load_combos[combo_name])
 
         # Check for tension/compression-only status changes caused by this tentative load step.
-        if _check_TC_convergence(model, combo_name, log, spring_tolerance=tol, member_tolerance=tol) == False:
-            tc_changed = True
-            run_step = True
+        tc_changed = not _check_TC_convergence(model, combo_name, log, spring_tolerance=tol, member_tolerance=tol)
 
-        # Unpartition the displacement results from the analysis step for the `lamb` calculations below
-        Delta_D = _unpartition(model, Delta_D1, D2, D1_indices, D2_indices)
-        Delta_FER = _unpartition(model, Delta_FER1, Delta_FER2, D1_indices, D2_indices)
+        # Unpartition the displacement increment for this trial
+        Delta_D = _unpartition(model, Delta_D1, Delta_D2, D1_indices, D2_indices)
 
-        # Step through each physical member in the model
-        for phys_member in model.members.values():
+        reversal_locations = []
+        for sub_member in _sub_members(model):
 
-            # Step through each submember in each physical member
-            for sub_member in phys_member.sub_members.values():
+            # Find the magnitudes of the plastic deformations at the member's active hinges. A
+            # negative value means the hinge is unloading elastically from the yield surface, in
+            # which case it is flagged and treated as elastic when the step is repeated.
+            lamb = sub_member.lamb(Delta_D, combo_name, push_combo, step_num)
+            if lamb[0, 0] < 0:
+                sub_member.i_reversal = True
+                reversal_locations.append(f'{sub_member.name} i-node')
+                if log: print(f'- Plastic hinge unloading at member {sub_member.name} i-node')
+            if lamb[1, 0] < 0:
+                sub_member.j_reversal = True
+                reversal_locations.append(f'{sub_member.name} j-node')
+                if log: print(f'- Plastic hinge unloading at member {sub_member.name} j-node')
 
-                # Find the magnitudes of the plastic deformation
-                lamb = sub_member.lamb(Delta_D, combo_name, push_combo, step_num)
+            # Pick out this member's 12 end displacements (6 at each node) from the model's global
+            # displacement vector, and rotate them from global X, Y, Z into the member's own local
+            # axes using its transformation matrix [T]
+            i_dofs = slice(sub_member.i_node.ID*6, sub_member.i_node.ID*6 + 6)
+            j_dofs = slice(sub_member.j_node.ID*6, sub_member.j_node.ID*6 + 6)
+            T = sub_member.T()
+            Delta_d = T @ vstack((Delta_D[i_dofs], Delta_D[j_dofs]))
+            Delta_fer = step_ratio*push_scale*member_fer[sub_member.name]
 
-                # Check for plastic load reversal at the i-node in this load step
-                if lamb[0, 0] < 0:
+            # The change in the member's end forces for this step: its tangent stiffness times
+            # its displacement increment, plus the fixed end reactions from any member loads
+            sub_member.df_nonlin[combo_name] = sub_member.f(combo_name, Delta_d, Delta_fer)
 
-                    # Flag the load step for reanalysis
-                    sub_member.i_reversal = True
-                    reversal = True
-                    run_step = True
-                    reversal_locations.append(f'{sub_member.name} i-node')
-                    if log: print(f'- Plastic load reversal encountered at member {sub_member.name} i-node')
+        if tc_changed or reversal_locations:
 
-                else:
-
-                    sub_member.i_reversal = False
-
-                # Check for plastic load reversal at the j-node in this load step
-                if lamb[1, 0] < 0:
-
-                    # Flag the load step for reanalysis
-                    sub_member.j_reversal = True
-                    reversal = True
-                    run_step = True
-                    reversal_locations.append(f'{sub_member.name} j-node')
-                    if log: print(f'- Plastic load reversal encountered at member {sub_member.name} j-node')
-
-                else:
-
-                    sub_member.j_reversal = False
-
-                # Extract the change in the global displacement and fixed end reaction vectors
-                # for this member from the full global vectors. The `reshape` method is used to
-                # ensure these are column vectors for the matrix operations below.
-                Delta_D_member = array([Delta_D[sub_member.i_node.ID*6 + 0, 0],
-                                        Delta_D[sub_member.i_node.ID*6 + 1, 0],
-                                        Delta_D[sub_member.i_node.ID*6 + 2, 0],
-                                        Delta_D[sub_member.i_node.ID*6 + 3, 0],
-                                        Delta_D[sub_member.i_node.ID*6 + 4, 0],
-                                        Delta_D[sub_member.i_node.ID*6 + 5, 0],
-                                        Delta_D[sub_member.j_node.ID*6 + 0, 0],
-                                        Delta_D[sub_member.j_node.ID*6 + 1, 0],
-                                        Delta_D[sub_member.j_node.ID*6 + 2, 0],
-                                        Delta_D[sub_member.j_node.ID*6 + 3, 0],
-                                        Delta_D[sub_member.j_node.ID*6 + 4, 0],
-                                        Delta_D[sub_member.j_node.ID*6 + 5, 0]]).reshape(12, 1)
-                
-                Delta_FER_member = array([Delta_FER[sub_member.i_node.ID*6 + 0, 0],
-                                            Delta_FER[sub_member.i_node.ID*6 + 1, 0],
-                                            Delta_FER[sub_member.i_node.ID*6 + 2, 0],
-                                            Delta_FER[sub_member.i_node.ID*6 + 3, 0],
-                                            Delta_FER[sub_member.i_node.ID*6 + 4, 0],
-                                            Delta_FER[sub_member.i_node.ID*6 + 5, 0],
-                                            Delta_FER[sub_member.j_node.ID*6 + 0, 0],
-                                            Delta_FER[sub_member.j_node.ID*6 + 1, 0],
-                                            Delta_FER[sub_member.j_node.ID*6 + 2, 0],
-                                            Delta_FER[sub_member.j_node.ID*6 + 3, 0],
-                                            Delta_FER[sub_member.j_node.ID*6 + 4, 0],
-                                            Delta_FER[sub_member.j_node.ID*6 + 5, 0]]).reshape(12, 1)
-                
-                # Convert the global displacement and fixed end reaction vectors to local
-                # member vectors
-                Delta_d = sub_member.T() @ Delta_D_member
-                Delta_fer = sub_member.T() @ Delta_FER_member
-
-                # Calculate and store the change in the local end force vector for this load step
-                sub_member.df_nonlin[combo_name] = sub_member.f(combo_name, Delta_d, Delta_fer)
-
-        # Check if we overshot the yield curve on this iteration, and by how much
-        tau = _load_step_ratio(model, combo_name)
-        if round(tau, 3) < 1.0:
-            step_ratio *= tau
-            run_step = True
-
-        # Check if the load step needs to be rerun due to load reversal, tension/compression-only
-        # status changes, or overshooting the yield curve.
-        if run_step == False:
-
-            # Store the change in the local end force vector for this load step.
-            for phys_member in model.members.values():
-                for sub_member in phys_member.sub_members.values():
-                    # Store the change in the local end force vector for this load step
-                    sub_member.f_nonlin[combo_name] += sub_member.df_nonlin[combo_name].reshape(12)
+            # The stiffness of the structure changed during the step, so repeat it with the new
+            # stiffness before checking it against the yield surface
+            last_reasons = []
+            if tc_changed:
+                last_reasons.append('tension/compression-only status changes')
+            if reversal_locations:
+                last_reasons.append('plastic hinge unloading at ' + ', '.join(reversal_locations))
+            if log: print('- Restarting load step due to ' + ' and '.join(last_reasons))
 
         else:
 
-            tc_changed_last = tc_changed
-            reversal_locations_last = list(dict.fromkeys(reversal_locations))
+            # Check if this trial pushed any force point beyond the yield surface, and by how much
+            tau = _load_step_ratio(model, combo_name)
 
-            # Undo the tentative load step
-            _sum_displacements(model, -Delta_D1, D2, D1_indices, D2_indices, model.load_combos[combo_name])
-            if log:
-                if tc_changed and reversal:
-                    print('- Restarting load step due to tension/compression-only status change and plastic load reversal')
-                elif tc_changed:
-                    print('- Restarting load step due to tension/compression-only status change')
-                else:
-                    print('- Restarting load step due to plastic load reversal')
+            # If a hinge formed partway through the step, shrink the step so the hinge forms
+            # exactly at its end, then solve it again. The rest of the increment is applied in the
+            # following step(s), with the new hinge included in the stiffness.
+            if round(tau, 3) < 1.0:
+                step_ratio *= tau
+                last_reasons = ['yield surface overshoot']
+                if log: print(f'- Reducing load step to {step_ratio:.4f} of the increment so hinges form at the end of the step')
 
-        # Exit the main loop if the load step does not need to be rerun
-        if run_step == False:
-            break
-    
-    return step_ratio
+            else:
+
+                # The trial is valid: commit the member force changes. Cached member results
+                # (`_solved_combo`) were already cleared by `_check_TC_convergence` earlier in this
+                # trial, and nothing since then has recalculated them, so member diagrams and
+                # traces will be rebuilt from these committed forces.
+                for sub_member in _sub_members(model):
+                    sub_member.f_nonlin[combo_name] = sub_member.f_nonlin[combo_name] + sub_member.df_nonlin[combo_name].reshape(12)
+
+                # In a second-order analysis, the next step starts from the deformed shape. Move
+                # the nodes and rotate the member forces to match (Section 12.5). A first-order
+                # analysis keeps the original geometry by definition.
+                if P_Delta:
+                    _update_pushover_geometry(model, Delta_D, combo_name)
+
+                return step_ratio
+
+        # Undo the tentative load step before trying again
+        _sum_displacements(model, -Delta_D1, Delta_D2, D1_indices, D2_indices, model.load_combos[combo_name])
+
+
+def _yield_fraction(Phi, f: NDArray[float64], df: NDArray[float64], tol: float = 1e-9, max_iter: int = 100) -> float:
+    """Returns the fraction `tau` of a force increment at which a section's force point reaches its
+    yield surface. That is, it solves `Phi(f + tau*df) = 1` for `tau` between 0 and 1.
+
+    The "force point" is the axial force and the two bending moments at one end of a member,
+    `(fx, my, mz)`. The yield surface is the set of force combinations that fully plastify the
+    section (`Phi = 1`). Inside it (`Phi < 1`) the section is elastic.
+
+    This is Equation 12.34 of `Matrix Structural Analysis, 2nd Edition`, solved by the method of
+    false position (regula falsi, Equation 12.35), which always brackets the root. The Illinois
+    modification is used so the bracket shrinks from both sides and convergence stays fast even
+    for strongly curved surfaces.
+
+    :param Phi: The yield function, `Phi(fx, my, mz)`.
+    :param f: The force point `(fx, my, mz)` at the start of the increment.
+    :param df: The change in the force point over the full increment.
+    :return: The fraction of the increment that reaches the yield surface. If the yield surface
+             is not crossed during the increment, 1.0 is returned.
+    """
+
+    f = asarray(f, dtype=float).reshape(-1)
+    df = asarray(df, dtype=float).reshape(-1)
+
+    # g(tau) is how far the force point is from the yield surface after a fraction tau of the
+    # increment: negative inside the surface, zero on it, and positive outside it
+    def g(tau):
+        return Phi(*(f + tau*df)) - 1.0
+
+    tau_l, tau_u = 0.0, 1.0
+    g_l, g_u = g(tau_l), g(tau_u)
+
+    # The yield surface is only crossed if the force point starts inside it and ends outside it
+    if g_l >= 0 or g_u <= 0:
+        return 1.0
+
+    tau_r = tau_l
+    side = 0
+    for _ in range(max_iter):
+
+        # Draw a straight line between the two current guesses and take the point where that
+        # line predicts g = 0 as the new guess
+        # Equation 12.35
+        tau_r = tau_u - g_u*(tau_l - tau_u)/(g_l - g_u)
+        g_r = g(tau_r)
+
+        if abs(g_r) <= tol:
+            return tau_r
+
+        # Replace whichever guess has the same sign as the new estimate
+        if g_r*g_l > 0:
+            tau_l, g_l = tau_r, g_r
+            # Illinois modification: halve the stale end's value if it is retained twice running
+            if side == -1:
+                g_u /= 2
+            side = -1
+        else:
+            tau_u, g_u = tau_r, g_r
+            if side == 1:
+                g_l /= 2
+            side = 1
+
+    # Fall back to the lower bound, which is guaranteed to be inside the surface
+    return tau_l
 
 
 def _load_step_ratio(model: FEModel3D, combo_name: str) -> float:
     """
     It is desirable to ensure plastic hinges occur at the end of a load step. This method checks
-    if the current load step has caused any plastic hinges to form. If so, it calculates the
+    if the current trial load step has caused any plastic hinges to form. If so, it calculates the
     fraction of the load step that should be applied to ensure the hinge forms at the end of the
     load step.
 
     See Section 12.6 of `Matrix Structural Analysis, Second Edition` for more information.
+
+    :return: The smallest such fraction found in the model, or 1.0 if no hinges formed.
     """
-    
-    # Define a local helper method for this method
-    def tau(p, my, mz, dp, dmy, dmz, Phi):
 
-        # Initial guesses
-        tau_l = 0.0  # Lower bound guess
-        tau_u = 1.0  # Upper bound guess
-        tau_r = tau_u  # Assumed initial value of the root we are seeking
-
-        # Counter variable
-        num_iter = 0
-
-        while (not isclose(Phi(p + tau_r*dp, my + tau_r*dmy, mz + tau_r*dmz) - 1.0, 0.0, abs_tol=1e-9) 
-               and num_iter < 100):
-
-            # Increment the iteration counter
-            num_iter += 1
-
-            # Calculate `Phi` (the utilization ratio) for the lower and upper guesses
-            Phi_tau_l = Phi(p + tau_l*dp, my + tau_l*dmy, mz + tau_l*dmz)
-            Phi_tau_u = Phi(p + tau_u*dp, my + tau_u*dmy, mz + tau_u*dmz)
-
-            # Estimate the root and its `Phi` value
-            tau_r = 1 - (Phi_tau_u - 1.0)*(tau_l - tau_u)/(Phi_tau_l - Phi_tau_u)
-            Phi_tau_r = Phi(p + tau_r*dp, my + tau_r*dmy, mz + tau_r*dmz)
-
-            # Replace the lower or upper guess with the new estimate depending on which (Phi - 1)
-            # one has the same sign as (Phi - 1) for the new root estimate.
-            if (Phi_tau_l - 1.0)*(Phi_tau_r - 1.0) < 0:
-                tau_u = tau_r
-            elif (Phi_tau_u - 1.0)*(Phi_tau_r - 1.0) < 0:
-                tau_l = tau_r
-
-            # Cap the number of iterations to avoid infinite loops
-            if num_iter >= 100:
-                raise Exception('Unable to determine the fraction of the pushover load step that should be applied.')
-
-        # Return the fraction of the pushover load step that should be applied
-        return tau_r
-    
-    # Initilize the lowest value for the fraction of the pushover load step that should be applied
     tau_min = 1.0
 
-    # Step through each physical member in the model
-    for phys_member in model.members.values():
+    for sub_member in _sub_members(model):
 
-        # Step through each sub-member of the physical member
-        for sub_member in phys_member.sub_members.values():
-            
-            # Obtain the member's plastic load capacities
-            section = sub_member.section
-            Py = section.material.fy*section.A  # noqa: F841
-            Mpy = section.material.fy*section.Zy  # noqa: F841
-            Mpz = section.material.fy*section.Zz  # noqa: F841
+        Phi = sub_member.section.Phi
+        f = asarray(sub_member.f_nonlin[combo_name], dtype=float).reshape(-1)
+        df = asarray(sub_member.df_nonlin[combo_name], dtype=float).reshape(-1)
 
-            # Obtain member end forces prior to the current load step. These may arrive as
-            # 1x1 arrays from the nonlinear history bookkeeping, but the section yield function
-            # expects scalar force values.
-            fxi = float(asarray(sub_member.f_nonlin[combo_name][0]).reshape(-1)[0])
-            myi = float(asarray(sub_member.f_nonlin[combo_name][4]).reshape(-1)[0])
-            mzi = float(asarray(sub_member.f_nonlin[combo_name][5]).reshape(-1)[0])
-            fxj = float(asarray(sub_member.f_nonlin[combo_name][6]).reshape(-1)[0])
-            myj = float(asarray(sub_member.f_nonlin[combo_name][10]).reshape(-1)[0])
-            mzj = float(asarray(sub_member.f_nonlin[combo_name][11]).reshape(-1)[0])
+        # Check the i-end (k = 0) and the j-end (k = 6) of the member
+        for k in (0, 6):
 
-            # Obtain member end forces after the current load step
-            dfxi = float(asarray(sub_member.df_nonlin[combo_name][0]).reshape(-1)[0])
-            dmyi = float(asarray(sub_member.df_nonlin[combo_name][4]).reshape(-1)[0])
-            dmzi = float(asarray(sub_member.df_nonlin[combo_name][5]).reshape(-1)[0])
-            dfxj = float(asarray(sub_member.df_nonlin[combo_name][6]).reshape(-1)[0])
-            dmyj = float(asarray(sub_member.df_nonlin[combo_name][10]).reshape(-1)[0])
-            dmzj = float(asarray(sub_member.df_nonlin[combo_name][11]).reshape(-1)[0])
+            # A member's local end force vector lists [Fx, Fy, Fz, Mx, My, Mz] for the i-end and
+            # then the same six for the j-end. Pick out the axial force and the two bending moments
+            # (fx, my, mz) at this end: the force point at the start of the step, and its change.
+            f_end = f[[k, k + 4, k + 5]]
+            df_end = df[[k, k + 4, k + 5]]
 
-            # Check whether the tentative end-of-step force state exceeds the yield surface.
-            # The prior state may already be elastic, but the current step may overshoot the
-            # surface; in that case we determine the fraction of the step that reaches yield exactly.
-            fxi_trial = fxi + dfxi
-            myi_trial = myi + dmyi
-            mzi_trial = mzi + dmzi
+            # Only ends that are elastic at the start of the step are checked. If the step pushes
+            # one beyond the yield surface, find the fraction of the step that just reaches it.
+            # Ends that are already plastic hinges are not checked: the plastic reduction matrix
+            # keeps their force points moving along the yield surface rather than through it.
+            if Phi(*f_end) < 1 - PLASTIC_TOL and Phi(*(f_end + df_end)) > 1.0:
+                tau_min = min(tau_min, _yield_fraction(Phi, f_end, df_end))
 
-            if (sub_member.section.Phi(fxi, myi, mzi) < 1.0
-                and not isclose(sub_member.section.Phi(fxi, myi, mzi), 1.0, abs_tol=1e-8)
-                and sub_member.section.Phi(fxi_trial, myi_trial, mzi_trial) > 1.0):
-
-                # `Section.Phi` expects dimensional force values, not normalized ratios, so the
-                # root search must operate on the actual force path of the current increment.
-                p = abs(fxi)
-                m_y = abs(myi)
-                m_z = abs(mzi)
-
-                dp = abs(dfxi)
-                dmy = abs(dmyi)
-                dmz = abs(dmzi)
-
-                tau_i = tau(p, m_y, m_z, dp, dmy, dmz, sub_member.section.Phi)
-
-            else:
-                tau_i = 1.0
-
-            # Check if the yield surface has been exceeded at the j-end of the member
-            fxj_trial = fxj + dfxj
-            myj_trial = myj + dmyj
-            mzj_trial = mzj + dmzj
-
-            if (sub_member.section.Phi(fxj, myj, mzj) < 1.0
-                and not isclose(sub_member.section.Phi(fxj, myj, mzj), 1.0, abs_tol=1e-8)
-                and sub_member.section.Phi(fxj_trial, myj_trial, mzj_trial) > 1.0):
-
-                # `Section.Phi` expects dimensional force values, not normalized ratios, so the
-                # root search must operate on the actual force path of the current increment.
-                p = abs(fxj)
-                m_y = abs(myj)
-                m_z = abs(mzj)
-
-                dp = abs(dfxj)
-                dmy = abs(dmyj)
-                dmz = abs(dmzj)
-
-                tau_j = tau(p, m_y, m_z, dp, dmy, dmz, sub_member.section.Phi)
-
-            else:
-                tau_j = 1.0
-
-            if tau_i < tau_min:
-                tau_min = tau_i
-            if tau_j < tau_min:
-                tau_min = tau_j
-
-    # Return the fraction of the pushover load step that should be applied
     return tau_min
+
+
+def _plastic_hinges(model: FEModel3D, combo_name: str) -> set[tuple[str, str]]:
+    """Returns the set of `(sub-member name, end)` pairs, with `end` being 'i' or 'j', where a
+    plastic hinge currently exists for the given load combination."""
+
+    hinges = set()
+    for sub_member in _sub_members(model):
+        # Members without a section (no yield surface defined), or not yet analyzed for this
+        # load combination, can't have plastic hinges
+        if sub_member.section is None or combo_name not in sub_member.f_nonlin:
+            continue
+        for end in ('i', 'j'):
+            if sub_member.is_plastic(combo_name, end):
+                hinges.add((sub_member.name, end))
+    return hinges
+
+
+def _update_pushover_geometry(model: FEModel3D, Delta_D: NDArray[float64], combo_name: str) -> None:
+    """Moves the model's nodes by the translations from an accepted second-order pushover step,
+    and rotates each member's accumulated end forces into its new local axes.
+
+    `Matrix Structural Analysis, 2nd Edition` performs second-order analysis in an "updated"
+    form: each step starts from the deformed shape at the end of the previous step, so axial
+    forces tilt with the members carrying them (Section 12.5.1). A member's end forces are stored
+    in its own local axes, so when it rotates they must be re-expressed in its new local axes
+    (Section 12.5.2, Equation 12.33: {2F} = [2T][1T]^T{1F}).
+
+    The node coordinates are changed in place. `FEModel3D.analyze_pushover` restores the user's
+    original coordinates before each load combination and when the analysis ends.
+    """
+
+    # Each member's transformation matrix before the nodes move
+    T_old = {sub_member.name: sub_member.T() for sub_member in _sub_members(model)}
+
+    # Move each node by the translations (not the rotations) it underwent during this step
+    for node in model.nodes.values():
+        i = node.ID*6
+        node.X += float(Delta_D[i, 0])
+        node.Y += float(Delta_D[i + 1, 0])
+        node.Z += float(Delta_D[i + 2, 0])
+
+    # Re-express each member's end forces in its new local axes: rotate them from the old local
+    # axes to global axes ([T_old]^T), then from global axes to the new local axes ([T_new])
+    for sub_member in _sub_members(model):
+        f = asarray(sub_member.f_nonlin[combo_name], dtype=float).reshape(12, 1)
+        sub_member.f_nonlin[combo_name] = (sub_member.T() @ T_old[sub_member.name].T @ f).reshape(12)
+
 
 def _unpartition(model: FEModel3D, V1: NDArray[float64], V2: NDArray[float64], V1_indices: list[int], V2_indices: list[int]) -> NDArray[float64]:
     """Unpartitions a vector and returns it as a global vector including all dofs.

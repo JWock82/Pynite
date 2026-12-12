@@ -1,8 +1,10 @@
 # %%
 # `__future__` import required to use bar operators for optional type annotations
 from __future__ import annotations  # Allows more recent type hints features
+from math import isclose
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+import warnings
 
 import numpy as np
 import scipy as sp
@@ -1857,8 +1859,11 @@ class FEModel3D:
                         P = 0
                     else:
                         if self.solution == 'Pushover':
-                            # Use the axial force at the current nonlinear/inelastic load step
-                            P = member.f_nonlin[combo_name][6] - member.f_nonlin[combo_name][0]
+                            # Use the axial force at the current nonlinear/inelastic load step. In
+                            # a pushover, member forces are built up step by step rather than
+                            # calculated from the total displacements, because a member with
+                            # plastic hinges no longer follows the elastic relationship f = k*d.
+                            P = member._axial_force_nonlin(combo_name)
                         else:
                             # Calculate the member axial force due to linear/elastic axial strain
                             d = member.d(combo_name)
@@ -2664,12 +2669,39 @@ class FEModel3D:
 
         return fig, ax, save_path
 
-    def analyze_pushover(self, log=False, check_stability=True, push_combo='Push', max_iter=30, tol=0.01, sparse=True, combo_tags=None, control_node=None, control_direction='DX', control_limit=None, traces=None, P_Delta=False):
+    def analyze_pushover(self, log=False, check_stability=True, push_combo='Push', max_iter=30, tol=0.01, sparse=True, combo_tags=None, control_node=None, control_direction='DX', control_limit=None, traces=None, P_Delta=False, mechanism_tol=1e-3):
         """Performs a pushover analysis with optional second-order P-Delta effects.
+
+        Each primary load combination is first applied in full (the "preload"). The pushover load
+        combination is then added to it in increments, using the plastic hinge method of
+        `Matrix Structural Analysis, 2nd Edition` (McGuire, Gallagher & Ziemian), Chapters 10 and
+        12. Plastic hinges form at member ends when their force point reaches the section's yield
+        surface (`Section.Phi`).
+
+        The pushover combination's load factor sets the size of each increment. For example,
+        ``{'Push': 0.01}`` applies the pushover loads in 100 increments of 1%. The analysis of a
+        load combination ends when the full pushover load has been applied, when the control node
+        reaches its displacement limit, or when the structure collapses (a plastic mechanism forms
+        or a stability limit point is reached). Collapse is not an error. It is recorded in the
+        pushover state, see `pushover_results`.
 
         By default, the initial preload state is established using first-order analysis and the
         incremental pushover steps omit the geometric stiffness matrix. Set ``P_Delta=True`` to
         opt into second-order behavior for both the preload and the subsequent pushover steps.
+
+        Example::
+
+            # Gravity loads are applied in full first, then the lateral load is pushed in 1% steps
+            model.add_load_combo('Gravity', {'D': 1.0, 'L': 0.5})
+            model.add_load_combo('Push', {'Lateral': 0.01})
+            model.analyze_pushover(push_combo='Push')
+
+            results = model.pushover_results('Gravity')
+            print(results['status'], results['load_factor'])
+
+        Plastic hinges can only form at member ends, so add intermediate nodes along members
+        wherever a hinge could form (for example, under a concentrated load). Intermediate nodes
+        along columns also let P-Delta capture member curvature (P-little-delta) effects.
 
         :param log: Prints updates to the console if set to True. Default is False.
         :type log: bool, optional
@@ -2682,7 +2714,7 @@ class FEModel3D:
                  the maximum number of retries permitted for each pushover load step.
                  Defaults to 30.
         :type max_iter: int, optional
-        :param tol: Convergence tolerance for pushover step validation checks. Defaults to 0.01.
+        :param tol: Convergence tolerance for tension/compression-only checks. Defaults to 0.01.
         :type tol: float, optional
         :param sparse: Indicates whether the sparse solver should be used. Defaults to True.
         :type sparse: bool, optional
@@ -2699,6 +2731,10 @@ class FEModel3D:
         :param P_Delta: Set to True to include geometric stiffness and second-order effects during
                 pushover analysis. Defaults to False.
         :type P_Delta: bool, optional
+        :param mechanism_tol: The structure is considered to have collapsed when its tangent
+                              stiffness along the pushover load pattern falls below this fraction
+                              of its initial value. Defaults to 0.001.
+        :type mechanism_tol: float, optional
         """
 
         if control_limit is not None and control_node is None:
@@ -2712,6 +2748,22 @@ class FEModel3D:
 
         if control_node is not None and control_node not in self.nodes:
             raise ValueError(f"Control node '{control_node}' was not found in the model.")
+
+        if push_combo not in self.load_combos:
+            raise ValueError(f"Pushover load combination '{push_combo}' was not found in the model.")
+
+        # The pushover combination's factor defines the size of each increment. All of its load
+        # cases must share that factor, or the pushover pattern would be ambiguous.
+        push_factors = list(self.load_combos[push_combo].factors.values())
+        if not push_factors:
+            raise ValueError(f"Pushover load combination '{push_combo}' has no load cases.")
+        load_step = push_factors[0]
+        if load_step <= 0 or any(not isclose(factor, load_step) for factor in push_factors):
+            raise ValueError(
+                f"All load factors in pushover load combination '{push_combo}' must be equal and "
+                f"positive. The factor sets the size of each pushover increment (e.g. 0.01 applies "
+                f"the pushover loads in 100 steps). Got {self.load_combos[push_combo].factors}."
+            )
 
         if traces is not None:
             if not isinstance(traces, dict):
@@ -2734,7 +2786,9 @@ class FEModel3D:
         # Get the auxiliary list used to determine how the matrices will be partitioned
         D1_indices, D2_indices, D2 = Analysis._partition_D(self)
 
-        # Identify and tag the primary load combinations the pushover load will be added to
+        # Identify and tag the primary load combinations the pushover load will be added to.
+        # Every load combination other than the pushover combination is a "primary" combination:
+        # it is applied in full first, and then the pushover loads are added on top of it.
         for combo in self.load_combos.values():
 
             # No need to tag the pushover combo
@@ -2754,156 +2808,280 @@ class FEModel3D:
         self._pushover_state = {}
         self._pushover_traces = {}
         self._pushover_P_Delta = P_Delta
+        self._pushover_k0 = {}
 
-        # Step through each load combination
-        for combo in combo_list:
+        # Get the partitioned global fixed end reaction and nodal force vectors for one pushover
+        # increment. The pushover combo factor already defines the increment size.
+        FER1_push, FER2_push = Analysis._partition(self, self.FER(push_combo), D1_indices, D2_indices)
+        P1_push, P2_push = Analysis._partition(self, self.P(push_combo), D1_indices, D2_indices)
 
-            if log:
-                print('')
-                print('- Analyzing load combination ' + combo.name)
+        # A second-order pushover moves the nodes as the structure deforms (see
+        # `Analysis._update_pushover_geometry`). Save the user's node coordinates so every load
+        # combination starts from the undeformed shape, and so the model is left exactly as the
+        # user built it.
+        original_coords = {name: (node.X, node.Y, node.Z) for name, node in self.nodes.items()}
 
-            # Member end forces will be summed across multiple load steps
-            # Set member end force summations to zero
-            for phys_member in self.members.values():
-                for sub_member in phys_member.sub_members.values():
-                    sub_member.f_nonlin = {}
+        def restore_coords():
+            """Moves every node back to the position the user gave it."""
+            for name, (X, Y, Z) in original_coords.items():
+                node = self.nodes[name]
+                node.X, node.Y, node.Z = X, Y, Z
 
-            # Get the partitioned global fixed end reaction vector for the load combination
-            FER1, FER2 = Analysis._partition(self, self.FER(combo.name), D1_indices, D2_indices)
+        # Step through each load combination. The `try`/`finally` restores the node coordinates
+        # even if the analysis stops with an error.
+        try:
+            for combo in combo_list:
 
-            # Get the partitioned global nodal force vector for the load combination
-            P1, P2 = Analysis._partition(self, self.P(combo.name), D1_indices, D2_indices)
+                # Start each load combination from the undeformed shape
+                restore_coords()
 
-            # Preload the primary load combination before any pushover increments are applied.
-            # By default, pushover uses the first-order analysis path. Set `P_Delta=True` to opt
-            # into a second-order preload state.
-            if log:
-                print('- Preloading the primary combination using ' + ('P-Delta' if P_Delta else 'first-order') + ' analysis')
-
-            if P_Delta:
-                Analysis._PDelta(self, combo.name, P1, FER1, D1_indices, D2_indices, D2, False, sparse, check_stability, max_iter)
-            else:
-                Analysis._first_order(self, combo.name, P1, FER1, D1_indices, D2_indices, D2, False, sparse, check_stability, max_iter)
-
-            # Seed the nonlinear end-force history with the elastic preload state from the
-            # primary load combination before any pushover increments are applied.
-            for phys_member in self.members.values():
-                for sub_member in phys_member.sub_members.values():
-                    f = sub_member.f(combo.name)
-                    sub_member.f_nonlin[combo.name] = f.reshape(12)
-
-            # The P-Delta analysis above flagged the solution as a P-Delta solution, but we need to
-            # indicate that this is actually a Pushover solution so that the calls to Member3D.f()
-            # or Member3D._fer_unc() going forward are executed considering nonlinear behavior
-            self.solution = 'Pushover'
-
-            # Define the pushover load step and initialize the pushover load factor
-            load_step = list(self.load_combos[push_combo].factors.values())[0]
-            step_num = 1
-            load_factor = 0.0
-
-            # Get the partitioned global fixed end reaction vector for one pushover increment.
-            # The pushover combo factor already defines the increment size.
-            FER1_push, FER2_push = Analysis._partition(self, self.FER(push_combo), D1_indices, D2_indices)
-
-            # Get the partitioned global nodal force vector for one pushover increment.
-            P1_push, P2_push = Analysis._partition(self, self.P(push_combo), D1_indices, D2_indices)
-
-            self._pushover_traces[combo.name] = {
-                trace_name: [] for trace_name in (traces or {})
-            }
-
-            # Initialize the pushover state for this load combination, which will be updated at
-            # each load step and can be queried for results during or after the pushover analysis.
-            self._pushover_state[combo.name] = {
-                'push_combo': push_combo,
-                'P_Delta': P_Delta,
-                'status': 'running',
-                'step_num': 0,
-                'load_factor': 0.0,
-                'control_node': control_node,
-                'control_direction': control_direction.upper(),
-                'control_limit': control_limit,
-                'control_displacement': None,
-                'message': None,
-            }
-
-            # Apply the pushover load in steps, summing deformations as we go, until the full pushover load has been analyzed
-            while round(load_factor, 8) < 1.0:
-
-                # Inform the user which pushover load step we're on
                 if log:
-                    print('- Beginning pushover load step #' + str(step_num))
-                    print(f'- Load_factor = {load_factor}')
+                    print('')
+                    print('- Analyzing load combination ' + combo.name)
 
-                cumulative_fraction = 0.0
-                while True:
+                # Member end forces will be summed across multiple load steps. Clear any results left
+                # for this load combination by a previous analysis (results for other load
+                # combinations are kept).
+                for sub_member in Analysis._sub_members(self):
+                    sub_member.f_nonlin.pop(combo.name, None)
+                    sub_member.df_nonlin.pop(combo.name, None)
+                    sub_member.i_reversal = False
+                    sub_member.j_reversal = False
 
-                    # Run the next pushover load step
-                    # Note: The validity of the pushover step is checked and handled within the _pushover_step method
-                    accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, (1-cumulative_fraction)*P1_push, (1-cumulative_fraction)*FER1_push, (1-cumulative_fraction)*FER2_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter)
+                # Get the partitioned global fixed end reaction vector for the load combination
+                FER1, FER2 = Analysis._partition(self, self.FER(combo.name), D1_indices, D2_indices)
 
-                    # Determine how much of the load step has been applied so far
-                    cumulative_fraction += (1-cumulative_fraction)*accepted_fraction
+                # Get the partitioned global nodal force vector for the load combination
+                P1, P2 = Analysis._partition(self, self.P(combo.name), D1_indices, D2_indices)
 
-                    # Loop until a full load increment has been successfully applied
-                    if round(cumulative_fraction, 4) == 1.0:
-                        break
+                # Preload the primary load combination before any pushover increments are applied.
+                # By default, pushover uses the first-order analysis path. Set `P_Delta=True` to opt
+                # into a second-order preload state.
+                if log:
+                    print('- Preloading the primary combination using ' + ('P-Delta' if P_Delta else 'first-order') + ' analysis')
 
-                # Increment the load factor for the next pushover step
-                load_factor += load_step
-                
-                control_displacement = None
-                if control_node is not None:
-                    node = self.nodes[control_node]
-                    control_displacement = float(getattr(node, control_direction.upper())[combo.name])
+                if P_Delta:
+                    Analysis._PDelta(self, combo.name, P1, FER1, D1_indices, D2_indices, D2, False, sparse, check_stability, max_iter)
+                else:
+                    Analysis._first_order(self, combo.name, P1, FER1, D1_indices, D2_indices, D2, False, sparse, check_stability, max_iter)
 
-                if traces is not None:
-                    for trace_name, trace in traces.items():
-                        try:
-                            self._pushover_traces[combo.name][trace_name].append(trace(combo.name))
-                        except Exception as exc:
-                            raise RuntimeError(
-                                f"Error evaluating pushover trace '{trace_name}' for load combination '{combo.name}'."
-                            ) from exc
+                # Seed the nonlinear end-force history with the elastic preload state from the
+                # primary load combination before any pushover increments are applied. The preload is
+                # an ordinary elastic analysis, so its member forces come straight from the
+                # displacements. From here on, each pushover step's force changes are added to these.
+                for sub_member in Analysis._sub_members(self):
+                    sub_member.f_nonlin[combo.name] = sub_member.f(combo.name).reshape(12)
 
-                self._pushover_state[combo.name].update({
-                    'step_num': step_num,
-                    'load_factor': load_factor,
-                    'control_displacement': control_displacement,
-                })
+                # The preload analysis flagged the solution as a first-order or P-Delta solution, but we
+                # need to indicate that this is actually a Pushover solution so that the calls to
+                # Member3D.f() or Member3D._fer_unc() going forward are executed considering nonlinear
+                # behavior
+                self.solution = 'Pushover'
 
-                if control_limit is not None and control_displacement is not None and abs(control_displacement) >= abs(control_limit):
-                    self._pushover_state[combo.name].update({
-                        'status': 'target_displacement_reached',
-                        'message': (
-                            f"Stopped pushover at step {step_num} for load combination '{combo.name}' "
-                            f"because {control_direction.upper()} at node '{control_node}' reached "
-                            f"{control_displacement:.6g}, exceeding the specified limit of {control_limit:.6g}."
-                        ),
+                # Plastic hinge method assumptions are violated if the preload alone exceeds the
+                # sections' yield surfaces
+                preload_hinges = Analysis._plastic_hinges(self, combo.name)
+                if preload_hinges:
+                    warnings.warn(
+                        f"The preload from load combination '{combo.name}' yields "
+                        f"{len(preload_hinges)} member end(s) before any pushover load is applied "
+                        f"({', '.join(f'{name} {end}-end' for name, end in sorted(preload_hinges))}). "
+                        "They will be treated as plastic hinges from the start of the pushover."
+                    )
+
+                self._pushover_traces[combo.name] = {
+                    trace_name: [] for trace_name in (traces or {})
+                }
+
+                # Initialize the pushover state for this load combination, which will be updated at
+                # each load step and can be queried for results during or after the pushover analysis.
+                self._pushover_state[combo.name] = {
+                    'push_combo': push_combo,
+                    'P_Delta': P_Delta,
+                    'status': 'running',
+                    'step_num': 0,          # Number of pushover increments started
+                    'push_steps': 0.0,      # Number of pushover increments applied, including any partial increment
+                    'load_factor': 0.0,     # Fraction of the pushover loads applied
+                    'control_node': control_node,
+                    'control_direction': control_direction.upper(),
+                    'control_limit': control_limit,
+                    'control_displacement': None,
+                    'hinge_events': [],     # Plastic hinges forming and unloading, in order
+                    'stiffness_ratio': 1.0,
+                    'message': None,
+                }
+                state = self._pushover_state[combo.name]
+                hinges = preload_hinges
+
+                def record_progress(step_num, cumulative_fraction):
+                    """Updates the pushover state for the load applied so far, and logs hinge events."""
+
+                    nonlocal hinges
+
+                    push_steps = (step_num - 1) + cumulative_fraction
+                    state.update({
+                        'step_num': step_num,
+                        'push_steps': push_steps,
+                        'load_factor': push_steps*load_step,
                     })
 
+                    new_hinges = Analysis._plastic_hinges(self, combo.name)
+
+                    # Find hinge events by comparing the hinges that exist after this step with those
+                    # that existed before it. A hinge that appears only in the new set formed during
+                    # this step. A hinge that appears only in the old set unloaded during this step,
+                    # meaning its force point moved back inside the yield surface.
+                    for name, end in sorted(new_hinges - hinges):
+                        state['hinge_events'].append({'member': name, 'end': end, 'event': 'formed', 'load_factor': state['load_factor']})
+                    for name, end in sorted(hinges - new_hinges):
+                        state['hinge_events'].append({'member': name, 'end': end, 'event': 'unloaded', 'load_factor': state['load_factor']})
+                        if log: print(f'- Plastic hinge at member {name} {end}-end unloaded at load factor {state["load_factor"]:.4f}')
+                    for name, end in sorted(new_hinges - hinges):
+                        if log: print(f'- Plastic hinge formed at member {name} {end}-end at load factor {state["load_factor"]:.4f}')
+                    hinges = new_hinges
+
+                def record_traces():
+                    """Evaluates the user's traces for the current state of the structure.
+
+                    In a second-order analysis the nodes are at their deformed positions while the
+                    analysis runs. Traces are evaluated on the user's original geometry instead,
+                    the same geometry used for results after the analysis, so a trace can't fail
+                    or change just because the members have moved slightly (for example, by asking
+                    for a moment at a member's full original length).
+                    """
+                    if traces is not None:
+                        deformed_coords = {name: (node.X, node.Y, node.Z) for name, node in self.nodes.items()}
+                        restore_coords()
+                        try:
+                            for trace_name, trace in traces.items():
+                                try:
+                                    self._pushover_traces[combo.name][trace_name].append(trace(combo.name))
+                                except Exception as exc:
+                                    raise RuntimeError(
+                                        f"Error evaluating pushover trace '{trace_name}' for load combination '{combo.name}'."
+                                    ) from exc
+                        finally:
+                            # Put the nodes back in their deformed positions so the analysis can continue
+                            for name, (X, Y, Z) in deformed_coords.items():
+                                node = self.nodes[name]
+                                node.X, node.Y, node.Z = X, Y, Z
+
+                step_num = 1
+
+                # Apply the pushover load in steps, summing deformations as we go, until the full pushover load has been analyzed
+                while round(state['load_factor'], 8) < 1.0:
+
+                    # Inform the user which pushover load step we're on
                     if log:
-                        print(f"- {self._pushover_state[combo.name]['message']}")
+                        print('- Beginning pushover load step #' + str(step_num))
+                        print(f"- Load_factor = {state['load_factor']}")
 
-                    break
+                    cumulative_fraction = 0.0
+                    try:
+                        # One pushover increment may be applied in several sub-steps. Whenever a hinge
+                        # forms partway through, the solver stops at the point where it forms and
+                        # returns the fraction of the attempted load it applied. `cumulative_fraction`
+                        # tracks how much of the increment has been applied so far, and each sub-step
+                        # tries to apply whatever remains.
+                        while True:
 
-                # Move on to the next accepted pushover increment.
-                step_num += 1
+                            # Run the next pushover load step on the part of the increment not yet applied
+                            # Note: The validity of the pushover step is checked and handled within the _pushover_step method
+                            remaining = 1 - cumulative_fraction
+                            accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, remaining*FER2_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
 
-            if self._pushover_state[combo.name]['status'] == 'running':
-                self._pushover_state[combo.name].update({
-                    'status': 'completed',
-                    'message': 'Full pushover load applied.',
-                })
+                            # Determine how much of the load step has been applied so far
+                            cumulative_fraction += remaining*accepted_fraction
+                            record_progress(step_num, cumulative_fraction)
 
-        # Calculate reactions for every primary load combination
-        Analysis._calc_reactions(self, log, combo_tags=['primary'])
+                            # Loop until a full load increment has been successfully applied
+                            if round(cumulative_fraction, 4) == 1.0:
+                                break
+
+                    except Analysis.PushoverLimitReached as limit:
+
+                        # The structure can resist no further load. This is the collapse load sought
+                        # by the pushover, so record it and stop analyzing this load combination.
+                        state.update({
+                            'status': limit.kind,
+                            'stiffness_ratio': limit.stiffness_ratio,
+                            'message': (
+                                f"Stopped pushover for load combination '{combo.name}' at load factor "
+                                f"{state['load_factor']:.4f} because {limit}."
+                            ),
+                        })
+                        if log:
+                            print(f"- {state['message']}")
+                        # If part of this increment was applied before collapse was detected, record
+                        # the traces for that final state so they end at the collapse load
+                        if cumulative_fraction > 0:
+                            record_traces()
+                        break
+
+                    control_displacement = None
+                    if control_node is not None:
+                        node = self.nodes[control_node]
+                        control_displacement = float(getattr(node, control_direction.upper())[combo.name])
+                    state['control_displacement'] = control_displacement
+
+                    record_traces()
+
+                    if control_limit is not None and control_displacement is not None and abs(control_displacement) >= abs(control_limit):
+                        state.update({
+                            'status': 'target_displacement_reached',
+                            'message': (
+                                f"Stopped pushover at step {step_num} for load combination '{combo.name}' "
+                                f"because {control_direction.upper()} at node '{control_node}' reached "
+                                f"{control_displacement:.6g}, exceeding the specified limit of {control_limit:.6g}."
+                            ),
+                        })
+
+                        if log:
+                            print(f"- {state['message']}")
+
+                        break
+
+                    # Move on to the next pushover increment.
+                    step_num += 1
+
+                if state['status'] == 'running':
+                    state.update({
+                        'status': 'completed',
+                        'message': 'Full pushover load applied.',
+                    })
+
+        finally:
+            restore_coords()
+
+        # Calculate reactions for the load combinations that were analyzed
+        Analysis._calc_reactions(self, log, combo_tags=combo_tags if combo_tags is not None else ['primary'])
 
         if log:
             print('')
             print('- Analysis complete')
             print('')
+
+    def pushover_results(self, combo_name):
+        """Returns a summary of the pushover analysis of a load combination.
+
+        The returned dictionary includes:
+
+        * ``'status'``: ``'completed'`` (the full pushover load was applied),
+          ``'target_displacement_reached'``, ``'mechanism'`` (plastic hinges formed a collapse
+          mechanism), ``'limit_point'`` (a second-order stability limit was reached), or
+          ``'unstable'`` (the stiffness matrix became singular).
+        * ``'load_factor'``: the fraction of the pushover loads that was applied. For a structure
+          that collapsed, this is its collapse load factor.
+        * ``'hinge_events'``: plastic hinges forming and unloading, in order, each with the load
+          factor at which it happened.
+        * ``'message'``: a description of why the analysis stopped.
+
+        :param combo_name: The primary load combination to get results for.
+        :type combo_name: str
+        :rtype: dict
+        """
+
+        return self._pushover_state[combo_name]
 
 # %%
     def unique_name(self, dictionary, prefix):

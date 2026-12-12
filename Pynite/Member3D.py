@@ -3,12 +3,22 @@ from typing import TYPE_CHECKING, Literal
 from math import isclose
 
 from numpy import array, zeros, add, subtract, matmul, insert, dot, cross, divide, count_nonzero, concatenate
-from numpy import linspace, vstack, hstack, allclose, radians, sin, cos, maximum, minimum
+from numpy import linspace, vstack, hstack, allclose, radians, sin, cos, maximum, minimum, asarray
 from numpy.linalg import inv, pinv, norm
 
 import Pynite.FixedEndReactions
 from Pynite.BeamSegZ import BeamSegZ
 from Pynite.BeamSegY import BeamSegY
+from Pynite.Section import PLASTIC_TOL
+
+# Fraction of its elastic stiffness a plastic hinge keeps in pushover analysis. When hinges form
+# on every member framing into a node, that node's rotation would otherwise have no stiffness at
+# all and the global stiffness matrix would become singular. This is a "joint mechanism", which is
+# not a real collapse mechanism. Following footnote 5 of Section 12.7 (p. 359) of `Matrix
+# Structural Analysis, 2nd Edition` (McGuire, Gallagher & Ziemian), a very small elastic stiffness
+# is kept in parallel with each yielded end. It is small enough not to affect results, but it lets
+# real mechanisms be told apart from joint mechanisms.
+RESIDUAL_HINGE_STIFFNESS = 1e-6
 
 if TYPE_CHECKING:
 
@@ -274,6 +284,20 @@ class Member3D:
     def km(self, combo_name: str = 'Combo 1') -> NDArray[float64]:
         """Returns the local plastic reduction matrix for the element.
 
+        Once a member end becomes a plastic hinge, its force point (axial force and moments) has
+        to stay on the yield surface: the end can keep deforming, but it can't carry more force.
+        The plastic reduction matrix `[km]` (Equation 10.16 of `Matrix Structural Analysis, 2nd
+        Edition`) removes stiffness from the member to enforce this:
+
+            [km] = -[ke][G]([G]^T[ke][G])^-1[G]^T[ke]
+
+        `[G]` holds the gradient of the yield surface at each hinge: the direction perpendicular
+        to the surface. Plastic deformation happens in that direction (the text's "normality
+        criterion"), so `[km]` removes the member's stiffness in exactly that direction and nowhere
+        else. Added to `[ke]`, it leaves a member that resists forces along the yield surface but
+        offers no resistance to pushing the force point outward through it. Ends that are elastic
+        have a zero gradient and are not affected.
+
         :param combo_name: The name of the load combination to get the plastic reduction matrix for. Defaults to 'Combo 1'.
         :type combo_name: str, optional
         :return: The plastic reduction matrix for the element
@@ -288,7 +312,7 @@ class Member3D:
         ke = self.ke()  # [dofs][:, dofs]
 
         # Get the member's axial force for the requested load combination (based on the latest load step).
-        P = self.f_nonlin[combo_name][6] - self.f_nonlin[combo_name][0]
+        P = self._axial_force_nonlin(combo_name)
 
         # Get the total elastic local stiffness matrix, including geometric effects only when
         # the active solution path has second-order behavior enabled.
@@ -302,45 +326,87 @@ class Member3D:
         else:
             keg = ke
 
-        # Get the gradient to the failure surface at at each end of the element
-        if self.section is None:
-            raise Exception(f'Nonlinear material analysis requires member sections to be defined. A section definition is missing for element {self.name}.')
-        else:
+        # Get the gradient to the yield surface at each plastic end of the element
+        G = self._hinge_gradients(combo_name)
 
-            # Check for load reversal at the i-node
-            if self.i_reversal == True:
-                # Gi is a null vector if load reversal is occuring
-                Gi = zeros((6, 1))
-            else:
-                fxi = self.f_nonlin[combo_name][0]
-                myi = self.f_nonlin[combo_name][4]
-                mzi = self.f_nonlin[combo_name][5]
-                Gi = self.section.G(fxi, myi, mzi)
-
-            # Check for load reversal at the j-node
-            if self.j_reversal == True:
-                # Gj is a null vector if load reversal is occuring
-                Gj = zeros((6, 1))
-            else:
-                fxj = self.f_nonlin[combo_name][6]
-                myj = self.f_nonlin[combo_name][10]
-                mzj = self.f_nonlin[combo_name][11]
-                Gj = self.section.G(fxj, myj, mzj)
-
-        # Combine the gradients at the i and j-nodes
-        zeros_array = zeros((6, 1))
-        Gi = vstack((Gi, zeros_array))
-        Gj = vstack((zeros_array, Gj))
-        G = hstack((Gi, Gj))
-
-        # Calculate the plastic reduction matrix for each end of the element
+        # Calculate the plastic reduction matrix for each end of the element. If neither end is a
+        # plastic hinge, the member is fully elastic and there is nothing to reduce.
         # TODO: Note that `ke` below already accounts for P-Delta effects and any member end releases which should spill into `km`. I believe end releases will resolve themselves because of this. We'll see how this tests when we get to testing. If it causes problems when end releases are applied we may need to adjust our calculation of G when end releases are present.
         # Check that G is not a zero matrix, which indicates no plastic behavior
         if allclose(G, 0, atol=1e-14):
             return zeros((12, 12))
         else:
             # Solve for `km` using a psuedo-inverse (pinv). The psuedo-inverse takes into account that we may have rows of zeros that make the matrix otherwise uninvertable.
-            return -keg @ G @ pinv(G.T @ keg @ G) @ G.T @ keg
+            # A small residual stiffness is retained at each hinge to prevent joint mechanisms
+            # (see `RESIDUAL_HINGE_STIFFNESS`).
+            return -(1 - RESIDUAL_HINGE_STIFFNESS)*(keg @ G @ pinv(G.T @ keg @ G) @ G.T @ keg)
+
+    def _axial_force_nonlin(self, combo_name: str) -> float:
+        """Returns the average axial force in the member (tension positive) from the accumulated
+        nonlinear end forces of a pushover analysis.
+
+        The local end force vector stores the axial force as `-T` at the i-end and `+T` at the
+        j-end for a member in tension `T`, so the average of the two is half their difference.
+        For example, a member in 10 kips of tension stores -10 at the i-end and +10 at the
+        j-end, and (10 - (-10))/2 = 10. The average is used because a distributed axial load
+        makes the two ends differ, and the geometric stiffness needs a single axial force for the
+        member.
+        """
+        f = self.f_nonlin[combo_name]
+        return float(asarray(f[6] - f[0]).reshape(-1)[0])/2
+
+    def _end_forces_nonlin(self, combo_name: str, end: str) -> tuple[float, float, float]:
+        """Returns the axial force and the two bending moments `(fx, my, mz)` at one end of the
+        member from the accumulated nonlinear end forces of a pushover analysis.
+
+        These are the forces the yield surface is written in terms of. Shear and torsion are not
+        considered in the yield surface.
+
+        :param end: 'i' or 'j'.
+        """
+        f = asarray(self.f_nonlin[combo_name], dtype=float).reshape(-1)
+
+        # The local end force vector lists [Fx, Fy, Fz, Mx, My, Mz] for the i-end (positions 0-5),
+        # then the same six for the j-end (positions 6-11)
+        k = 0 if end == 'i' else 6
+        return f[k], f[k + 4], f[k + 5]
+
+    def is_plastic(self, combo_name: str, end: str) -> bool:
+        """Returns `True` if the given end of the member is on the yield surface (a plastic
+        hinge) for the current state of a pushover analysis.
+
+        :param combo_name: The load combination being analyzed.
+        :param end: 'i' or 'j'.
+        """
+        if self.section is None:
+            return False
+
+        # The solver places new hinges on the yield surface (Phi = 1), but a hinge's force point
+        # can drift slightly inside it afterward (see `PLASTIC_TOL`). The tolerance keeps those
+        # ends counted as hinges.
+        return self.section.Phi(*self._end_forces_nonlin(combo_name, end)) >= 1 - PLASTIC_TOL
+
+    def _hinge_gradients(self, combo_name: str) -> NDArray[float64]:
+        """Returns the 12x2 matrix `[G]` of yield surface gradients for the member's plastic
+        hinges. A column is zero where that end is elastic, or where it has been flagged as
+        unloading elastically from the yield surface during the current load step.
+
+        The first column is for the i-end and the second for the j-end. Each column has 12 rows,
+        matching the member's 12 local degrees of freedom, but only the six rows for its own end
+        are filled in. Within those, only the axial and bending rows are nonzero, since the yield
+        surface depends only on axial force and bending moments.
+        """
+
+        if self.section is None:
+            raise Exception(f'Nonlinear material analysis requires member sections to be defined. A section definition is missing for element {self.name}.')
+
+        G = zeros((12, 2))
+        for col, (end, unloading) in enumerate((('i', self.i_reversal), ('j', self.j_reversal))):
+            if not unloading and self.is_plastic(combo_name, end):
+                k = 0 if end == 'i' else 6
+                G[k:k + 6, col] = asarray(self.section.G(*self._end_forces_nonlin(combo_name, end)), dtype=float).reshape(6)
+
+        return G
 
     def _m_unc(self, mass_combo_name: str, mass_direction: str = 'Y', gravity: float = 1.0) -> NDArray[float64]:
         """
@@ -674,6 +740,13 @@ class Member3D:
         Returns the `lambda` vector used in pushover analysis.
 
         `lambda` is a vector representing the magnitude of the plastic deformations in the member.
+        It has one value per end (i-end first): how much that hinge deforms plastically during
+        the load step (Equation 10.14 of `Matrix Structural Analysis, 2nd Edition`).
+
+        A positive value means the hinge is still yielding. A negative value is physically
+        impossible for a hinge: it would mean the hinge "un-yields". It signals that the force
+        point is moving back inside the yield surface, so the end is unloading elastically and
+        should be treated as elastic for this step (Section 10.2.1).
 
         :param model_Delta_D: The change in the global displacement vector calculated from the latest load step
         :type model_Delta_D: ndarray
@@ -708,30 +781,16 @@ class Member3D:
         Delta_d = self.T() @ Delta_D
 
         # Get the elastic local stiffness matrix, optionally including geometric stiffness
-        P = self.f_nonlin[combo_name][6] - self.f_nonlin[combo_name][0]
+        P = self._axial_force_nonlin(combo_name)
         ke = self.ke()
 
         if getattr(self.model, '_pushover_P_Delta', False):
             ke = ke + self.kg(P)
 
-        # Get the gradient to the failure surface at at each end of the element
-        if self.section is None:
-            raise Exception(f'Nonlinear material analysis requires member sections to be defined. A section definition is missing for element {self.name}.')
-        else:
-            fxi = self.f_nonlin[combo_name][0]
-            myi = self.f_nonlin[combo_name][4]
-            mzi = self.f_nonlin[combo_name][5]
-            fxj = self.f_nonlin[combo_name][6]
-            myj = self.f_nonlin[combo_name][10]
-            mzj = self.f_nonlin[combo_name][11]
-            Gi = self.section.G(fxi, myi, mzi)
-            Gj = self.section.G(fxj, myj, mzj)
-
-        # Combine the gradients for the i and j-nodes
-        zeros_array = zeros((6, 1))
-        Gi = vstack((Gi, zeros_array))
-        Gj = vstack((zeros_array, Gj))
-        G = hstack((Gi, Gj))
+        # Get the gradient to the yield surface at each plastic end of the element. Ends that are
+        # elastic, or that have already been flagged as unloading during this load step, have a
+        # null gradient and therefore a zero plastic deformation.
+        G = self._hinge_gradients(combo_name)
 
         # Check if all terms in [G] are zero
         if allclose(G, 0, atol=1e-14):
@@ -909,7 +968,7 @@ class Member3D:
                 return self.f_nonlin[combo_name].reshape(12, 1)
 
             # Calculate the average axial force on the member from the latest elasto-plastic member end forces.
-            P = self.f_nonlin[combo_name][6] - self.f_nonlin[combo_name][0]
+            P = self._axial_force_nonlin(combo_name)
 
             # Calculate the total local stiffness matrix. Geometric stiffness is only included
             # when the active pushover analysis has explicitly opted into P-Delta behavior.
@@ -922,7 +981,11 @@ class Member3D:
                 if getattr(self.model, '_pushover_P_Delta', False):
                     k = k + self.kg(P)
 
-            # Calculate and return the member's local end force vector for the pushover load step
+            # Calculate and return the change in the member's local end forces for this load step.
+            # A pushover analysis is incremental: the member's stiffness changes as hinges form, so
+            # forces can't be found from the total displacements in one go. Instead each step's
+            # force change is found from that step's displacement change and the stiffness at the
+            # time, and the changes are added up as the analysis proceeds.
             return k @ Delta_d + Delta_fer
 
         else:
@@ -2823,7 +2886,7 @@ class Member3D:
         # fixed end reactions.
         if self.model.solution == 'Pushover':
             push_combo = self.model._pushover_state[combo_name]['push_combo']
-            push_step = self.model._pushover_state[combo_name]['step_num']
+            push_step = self.model._pushover_state[combo_name]['push_steps']
             fer = fer + self._fer_unc(push_combo)*push_step
 
         # Get the local deflections and calculate the slope at the start of the member
@@ -2894,7 +2957,7 @@ class Member3D:
 
             if self.model.solution == 'Pushover':
                 push_combo = self.model._pushover_state[combo_name]['push_combo']
-                push_step = self.model._pushover_state[combo_name]['step_num']
+                push_step = self.model._pushover_state[combo_name]['push_steps']
 
             # Define a helper function to sum up the effects of a load case on the segment, using
             # its given factor.
