@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Literal
 from math import isclose
 
 from numpy import array, zeros, add, subtract, matmul, insert, dot, cross, divide, count_nonzero, concatenate
-from numpy import linspace, vstack, hstack, allclose, radians, sin, cos, maximum, minimum, asarray
+from numpy import linspace, vstack, allclose, radians, sin, cos, maximum, minimum, asarray
 from numpy.linalg import inv, pinv, norm
 
 import Pynite.FixedEndReactions
