@@ -995,7 +995,7 @@ class FEModel3D:
 
         # Initialize a dictionary marking where each node is used
         node_lookup = {node_name: [] for node_name in self.nodes.keys()}
-        element_dicts = ('springs', 'members', 'plates', 'quads')
+        element_dicts = ('springs', 'members', 'plates', 'quads', 'rbe3s')
         node_types = ('i_node', 'j_node', 'm_node', 'n_node')
 
         # Step through each dictionary of elements in the model (springs, members, plates, quads)
@@ -1015,6 +1015,16 @@ class FEModel3D:
                     if node is not None:
                         # Add the element to the list of elements attached to the node
                         node_lookup[node.name].append((element, node_type))
+
+                # If the node number is variable we may have a callable nodes() (RBE3 is like this)
+                if hasattr(element, 'nodes'):
+                    if callable(element.nodes):
+                        for i,node in enumerate(element.nodes()):
+                            node_lookup[node.name].append((element, i)) # Use the index for node_type in this case
+                    else:
+                        # element.nodes exists but is not callable. 
+                        # Could probably loop it directly but no such instances exist currently
+                        pass                
 
         # Make a list of the names of each node in the model
         node_names = list(self.nodes.keys())
@@ -1042,7 +1052,11 @@ class FEModel3D:
 
                 # Replace references to `node_2` in each element with references to `node_1`
                 for element, node_type in node_lookup[node_2_name]:
-                    setattr(element, node_type, self.nodes[node_1_name])
+                    if isinstance(node_type, str): # i_node, j_node, etc
+                        setattr(element, node_type, self.nodes[node_1_name])
+
+                    elif isinstance(node_type, int): # index. In this case the method set_node must exist
+                        element.set_node(self.nodes[node_1_name], node_type)
 
                 # Flag `node_2` as no longer used
                 node_lookup[node_2_name] = None
@@ -1830,7 +1844,7 @@ class FEModel3D:
             rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
             K_rbe = rbe3.K()
 
-            nodes = rbe3.get_all_nodes()
+            nodes = rbe3.nodes()
             ndofs = K_rbe.shape[0] # Size will vary based on number of dependent dofs
 
             for a in range(ndofs):

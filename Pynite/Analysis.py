@@ -1466,7 +1466,7 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
 
                 # Sum the RBE3 forces at the node
                 for rbe3 in model.rbe3s.values():
-                    rbe_nodes = rbe3.get_all_nodes()
+                    rbe_nodes = rbe3.nodes()
                     if node in rbe_nodes:
                         i_node = rbe_nodes.index(node)
                         rbe_F = rbe3.F()

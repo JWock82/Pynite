@@ -127,11 +127,25 @@ class RBE3:
         K_el = self._stiffness * (coeffs.T @ coeffs)
         return K_el
 
-    def get_all_nodes(self) -> List[Node3D]:
+    def nodes(self) -> List[Node3D]:
         """
         Returns a list with the independent nodes as well as the reference node. Reference node comes last. 
         """
         return [*self.independent_nodes, self.reference_node]
+
+    def set_node(self, node:Node3D, i:int):
+        """
+        Replaces a node at the index i. Order is independent nodes, then reference node, like nodes(). 
+        i=-1 means the reference node (which is also the last node in the ordering)
+        """
+        if i == -1 or i == len(self.independent_nodes):
+            self.reference_node = node
+
+        elif i >= 0 and i < len(self.independent_nodes):
+            self.independent_nodes[i] = node
+            
+        else:
+            raise IndexError(f'Index {i} out of range [-1, {len(self.independent_nodes)}]')
 
     def F(self, combo_name:str='Combo 1'):
         """
@@ -146,7 +160,7 @@ class RBE3:
         """
 
         # Populate displacement vector
-        nodes = self.get_all_nodes()
+        nodes = self.nodes()
         u = np.zeros(6 * len(nodes))
 
         for i,node in enumerate(nodes):
