@@ -125,7 +125,7 @@ class RBE3:
             # In addition, if we are coupling rotation of the reference node to displacements 
             # of the independent nodes, the blocks on the lower three rows are w_i * inv(J) * [r_i x]
             if self._do_couple_rotations:
-                coeffs[3:6, 6*i:6*i + 3] =  self.weights[i] * invJ_ri_x
+                coeffs[3:6, 6*i:6*i + 3] = self.weights[i] * invJ_ri_x
 
         # If we're coupling rotations, there is -I_3x3 on the entries for theta_ref
         if self._do_couple_rotations:
@@ -133,6 +133,9 @@ class RBE3:
         
         # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for any regular element 
         K_el = self._stiffness * (coeffs.T @ coeffs)
+        # Scaling rows by a squared length scale makes it dimensionally consistent with the global K 
+        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference node
+        K_el[3:6, :] *= length_scale ** 2
         return K_el
 
     def nodes(self) -> List[Node3D]:
