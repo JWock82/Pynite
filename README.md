@@ -49,9 +49,7 @@ As I've gotten into the structural engineering profession, I've found there's a 
 
 4. Improvement: Pynite is getting better at what it does. Each new feature provides leverage to build upon previous features in more elaborate ways. Key to improvement is (a) maintaining the core features that other features rely on, and (b) adding new features that are solid stepping stones to other features. Improvement most often happens by getting the small and simple things right incrementally, rather than with sweeping overhauls all at once.
 
-5. Collaboration: The key to good collaboration is keeping it simple. There are many simple ways to contribute. Issue reports for bugs and errors are very helpful. One easy way to contribute is to add to or improve the library of simple example problems in the `Examples` folder.
-
-In the last year AI has changed the pace at which pull requests are being submitted. Agents are proposing sweeping changes to Pynite frequently, and these pull requests are difficult to accept. Bite-sized pull requests are best. Large pull requests that touch a lot of production code may get declined. For larger feature contributions, please break it into multiple small pull requests that gradually implement the new feature.
+5. Collaboration: The key to good collaboration is keeping it simple. There are many simple ways to contribute. Issue reports for bugs and errors are very helpful. One easy way to contribute is to add to or improve the library of simple example problems in the `Examples` folder. In the last year AI has changed the pace at which pull requests are being submitted. Agents are proposing sweeping changes to Pynite frequently, and these pull requests are difficult to accept. Bite-sized pull requests are best. Large pull requests that touch a lot of production code may get declined. For larger feature contributions, please break it into multiple small pull requests that gradually implement the new feature.
 
 # Support
 Whether you just need help getting started with Pynite, or are looking to build something more complex, there are a few resources available:
