@@ -5,6 +5,8 @@ import numpy as np
 from Pynite import FEModel3D
 from Pynite.Node3D import Node3D
 
+RBE3_PENALTY_STIFFNESS_RATIO = 1.0e+6
+
 class RBE3:
     """
     RBE3 element 

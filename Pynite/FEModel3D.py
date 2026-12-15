@@ -16,7 +16,7 @@ from Pynite.PhysMember import PhysMember
 from Pynite.Spring3D import Spring3D
 from Pynite.Quad3D import Quad3D
 from Pynite.Plate3D import Plate3D
-from Pynite.RBE3 import RBE3
+from Pynite.RBE3 import RBE3, RBE3_PENALTY_STIFFNESS_RATIO
 from Pynite.LoadCombo import LoadCombo
 from Pynite.Mesh import Mesh, RectangleMesh, AnnulusMesh, FrustrumMesh, CylinderMesh
 from Pynite.ShearWall import ShearWall
@@ -1838,7 +1838,7 @@ class FEModel3D:
 
         # Add stiffness terms for each RBE3 in the model
         # Penalty stiffness of 1e6 times highest stiffness in the model
-        penalty_stiffness = 1e6 * (max(data) if sparse else np.diag(K).max())
+        penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max(data) if sparse else np.diag(K).max())
 
         for rbe3 in self.rbe3s.values():
             rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
