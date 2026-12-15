@@ -318,6 +318,73 @@ class Test_RBE3(unittest.TestCase):
         expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
         self.assertTrue(np.allclose(expected, F, atol=1e-4), f'Expected {expected}, got {F}')
 
+    def test_rbe3_distributes_weighted_on_three_cantilevers_centered(self):
+        """
+        Three cantilevers from (0,0,0) -> (1,0,0) and 
+                               (3,0,0)->  (4,0,0) and 
+                               (2,-2,0)-> (2,-1,0)   (fixed at (0,0,0) and (3,0,0) and (2,-2,0)
+        At (2,0,0), an RBE3 element connected to their tips
+        The RBE3 element distributes a point load weighted to the cantilevers without adding any stiffness
+        
+        """
+        model = FEModel3D()
+
+        # Add nodes
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
+
+        model.add_node('N3', 3, 0, 0)
+        model.add_node('N4', 4, 0, 0)
+
+        model.add_node('N5', 2, -2, 0)
+        model.add_node('N6', 2, -1, 0)
+
+        # Weighted midpoint of N2, N3, N6
+        model.add_node('mid', 2, -2/4, 0) # Weighted midpoint of N2, N3, N6
+        #model.add_node('mid', 2, -1/3, 0) # Midpoint of N2, N3, N6
+
+        # Fixed at the ends 
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('N5', *([True]*6))
+
+        # Define material and section 
+        E = 2.0e11
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create members
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+        model.add_member('M3', 'N5', 'N6', 'Steel', 'Sec')
+
+        # Create RBE3
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'N6'], True, [1.0, 1.0, 2.0])
+
+        # Add loads
+        P = -1000
+        model.add_node_load('mid', 'FZ', P)
+
+        model.analyze()
+
+        n2 = model.nodes['N2']
+        n3 = model.nodes['N3']
+        n6 = model.nodes['N6']
+
+        # N6 has twice the weight of N2,N3 so should have twice the displacement
+        u2 = self._get_displacement(n2)
+        u3 = self._get_displacement(n3)
+        u6 = self._get_displacement(n6)
+
+        # u2 == u3
+        self.assertTrue(np.allclose(u2, u3), f'Expected {u2} == {u3}')
+        # u6 == 2*u3
+        self.assertTrue(np.allclose(u6, 2*u3), f'Got u6 = {u6} != 2*u3 = {2 * u3}')
+
     def test_rbe3_soft_boundary_condition_on_grid(self):
         """
         3x3 grid of nodes, beams fan out from center
@@ -499,6 +566,14 @@ class Test_RBE3(unittest.TestCase):
         # Should succeed if not coupling rotations and B-AC because B is centered on AC 
         model.add_rbe3('rbe3', 'B', ['A', 'C'], False)
 
+    def test_rbe3_fails_with_inappropriate_number_of_weights(self):
+        model = self._create_test_model_validation()
+        try:
+            model.add_rbe3('rbe3', 'B', ['A', 'C'], False, [1.0, 2.0, 3.0])
+            self.fail() # If we get here it didn't throw
+        except ValueError:
+            pass
+
     def test_rbe3_displacement_is_average_across_multiple_load_combs(self):
         """
         Asserts that u_i = u_ref + θ×r_i for all nodes i including the reference node on multiple load combinations
@@ -585,6 +660,88 @@ class Test_RBE3(unittest.TestCase):
         # Check that displacements are proportional to load factors between lcomb 2 and 3, which are the same case 1x and 1.5x
         ratios = self._get_displacement(reference_node, 'Combo 3') / self._get_displacement(reference_node, 'Combo 2')
         self.assertTrue(np.allclose(1.5, ratios), f'Expected 1.5, got {ratios}')
+
+    def test_rbe3_distributes_weighted_on_two_cantilevers(self):
+        """
+        Symmetric model
+        Two cantilevers from (0,0,0) -> (1,0,0) and (2,0,0)->(3,0,0) fixed at (0,0,0) and (3,0,0) 
+        In the middle of their tips at (1.5,0,0), an RBE3 element connected to their tips
+        The RBE3 element distributes a point load weighted to the two cantilevers without adding any stiffness
+        """
+        model = FEModel3D()
+
+        do_couple_rotations = True
+        # Add nodes
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
+        model.add_node('mid', 1.5, 0, 0)
+        model.add_node('N3', 2, 0, 0)
+        model.add_node('N4', 3, 0, 0)
+
+        # If coupling rotations, we need to create a third node becauase we can't have colinear nodes as independent. 
+        # Putting it on the load axis makes it not affect the distribution
+        # This node will be constrained so it's not singular
+        if do_couple_rotations:
+            model.add_node('mid_off', 1.5, 0, -1.0) 
+
+        # Fixed at the ends 
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        if do_couple_rotations:
+            model.def_support('mid_off', *([True]*6)) # This has no non-RBE elements so has no stiffness so must be constrained
+        else:
+            model.def_support('mid', False, False, False, True, True, True) # Mid must be constrained against rotation in this case
+
+        # Define material and section 
+        E = 2.0e9 
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create members
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+
+        # Create RBE3
+        if do_couple_rotations:
+            weights = [1, 2, 1]
+            model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'mid_off'], do_couple_rotations, weights)
+        else:
+            weights = [1, 2]
+            model.add_rbe3('RBE3', 'mid', ['N2', 'N3'], do_couple_rotations, weights)
+        rbe3 = model.rbe3s['RBE3']
+
+        # Add loads
+        P = -1000
+        if do_couple_rotations:
+            model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
+        else:
+            model.add_node_load('mid', 'FZ', 2*P) # 2*P cause it'll split it in two and distribute 1*P to each node
+
+        model.analyze(sparse=False)
+
+        ref_node = model.nodes['mid']
+        n2 = model.nodes['N2']
+        n3 = model.nodes['N3']
+
+        # Non-equal weights throw off the centroid so must calculate xyz_c using weights
+        xyz_c = sum(self._get_node_xyz(node) * weights[i] for i,node in enumerate(rbe3.independent_nodes)) / sum(weights)
+        r_ref = self._get_node_xyz(ref_node) - xyz_c  # Vector from centroid to ref node
+
+        ref_disp = self._get_displacement(ref_node)
+        ref_rot = np.array([ref_node.RX['Combo 1'], ref_node.RY['Combo 1'], ref_node.RZ['Combo 1']])
+        center_disp = ref_disp - np.cross(ref_rot, r_ref)
+        n2_disp = self._get_displacement(n2)
+        n3_disp = self._get_displacement(n3)
+
+        # Since the weights throw the centroid off, the reference node is not on the centroid like in 
+        # the other test and it gets a different displacement and rotation
+
+        w_avg_disp = (n2_disp + 2 * n3_disp) / sum(weights)
+        self.assertTrue(np.allclose(center_disp, w_avg_disp, atol=1e-6), f'Expected {w_avg_disp=}, got {ref_disp=}')
 
     def _get_displacement(self, node:Node3D, lcomb='Combo 1'):
         return np.array([node.DX[lcomb], node.DY[lcomb], node.DZ[lcomb]])

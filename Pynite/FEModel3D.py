@@ -616,7 +616,7 @@ class FEModel3D:
         # Return the quad name
         return name
 
-    def add_rbe3(self, name:str, reference_node:str, independent_nodes:Iterable[str], do_couple_rotations=True):
+    def add_rbe3(self, name:str, reference_node:str, independent_nodes:Iterable[str], do_couple_rotations=True, weights:Iterable[float]|None = None):
         """
         Adds an RBE3 element to the model. This element makes the reference node displace and rotate 
         as a weighted average of the independent nodes. Forces and moments applied to the reference node 
@@ -645,7 +645,7 @@ class FEModel3D:
         if name in self.rbe3s:
             raise NameError(f"RBE3 name '{name}' already exists")
 
-        self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes], do_couple_rotations)
+        self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes], do_couple_rotations, weights)
 
         return name
 

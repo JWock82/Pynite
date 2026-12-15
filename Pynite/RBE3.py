@@ -14,20 +14,29 @@ class RBE3:
     This is done using a penalty stiffness, so the constraint equation is enforced only approximately. 
     """
     
-    def __init__(self, model:FEModel3D, name:str, reference_node:Node3D, independent_nodes:Iterable[Node3D], do_couple_rotations:bool):
+    def __init__(self, model:FEModel3D, name:str, reference_node:Node3D, independent_nodes:Iterable[Node3D], do_couple_rotations:bool, weights:Iterable[float]):
 
         self.name:str = name
         self.ID : int | None = None 
         self.reference_node: Node3D = reference_node
         self.independent_nodes:List[Node3D] = list(independent_nodes)
+        self.weights:np.ndarray
+
+        if weights is None:
+            self.weights = np.repeat(1.0/len(self.independent_nodes), len(self.independent_nodes))
+        else:
+            # Use provided weights as long as they're legal. Must have n entries. We'll normalize so they sum to 1
+            self.weights = np.fromiter(weights, dtype=float)
+            if len(self.weights) != len(self.independent_nodes):
+                raise ValueError(f'RBE3 must get same number of weights as independent nodes. Got {len(self.weights)}, expected {len(self.independent_nodes)}')
+            self.weights = self.weights / sum(self.weights)
 
         self._do_couple_rotations = do_couple_rotations # If true, rotation of the reference node is coupled to displacements of the independent nodes. Otherwise, reference node acts as a moment hinge.
-
         self._stiffness:float = 0.0
 
         # Validate
         xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
-        xyz_c = np.average(xyzs, axis=0)
+        xyz_c = np.average(xyzs, axis=0, weights=self.weights)
 
         on_centroid:bool = np.allclose(xyz_c, [reference_node.X, reference_node.Y, reference_node.Z])
         if on_centroid and not do_couple_rotations:
@@ -36,7 +45,7 @@ class RBE3:
         # If we get here, inertia tensor must be nonsingular for the element to work
         J = self._accumulate_inertia_tensor(None)
         if np.isclose(0, np.linalg.det(J)):
-            raise ValueError(f'Independent nodes are colinear on RBE3: {{", ".join((x.name for x in independent_nodes))}}')
+            raise ValueError(f'Independent nodes are colinear on RBE3: {", ".join((x.name for x in independent_nodes))}')
         
 
     def set_penalty_stiffness_if_undefined(self, penalty_stiffness):
@@ -65,14 +74,11 @@ class RBE3:
         # Store positions of independent nodes
         xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
 
-        # Average position of independent nodes 
-        xyz_c = np.average(xyzs, axis=0)
+        # Weighted average position of independent nodes 
+        xyz_c = np.average(xyzs, axis=0, weights=self.weights)
 
         # Position of reference node
         xyz_ref = np.array([self.reference_node.X, self.reference_node.Y, self.reference_node.Z])
-
-        # Weights, for now they're all 1/n
-        w_i = 1.0 / nnodes # Common weight for all nodes
 
         # Populate coefficient matrix. This has 6 columns per node including the reference node, 3 or 6 rows depending on whether we couple rotation or not
         if self._do_couple_rotations:
@@ -89,7 +95,7 @@ class RBE3:
         # Because (considering translations only) we have sum(w_i * u_i) = u_ref => sum(w_i * u_i) - u_ref = 0.0
         # These are all we need if (1) we are not coupling rotations and (2) reference node coincides with the centroid
         for i in range(nnodes):
-            coeffs[0:3, 6*i:6*i+3] = w_i * I_3x3
+            coeffs[0:3, 6*i:6*i+3] = self.weights[i] * I_3x3
 
         # Last block is a plain negative identity matrix (these are the coefficients for u_ref)
         coeffs[0:3, -6:-3] = -I_3x3
@@ -112,12 +118,12 @@ class RBE3:
 
             invJ_ri_x = np.linalg.solve(J, ri_x)
 
-            coeffs[0:3, 6*i:6*i + 3] -= w_i * (r_ref_x @ invJ_ri_x)
+            coeffs[0:3, 6*i:6*i + 3] -= self.weights[i] * (r_ref_x @ invJ_ri_x)
 
             # In addition, if we are coupling rotation of the reference node to displacements 
             # of the independent nodes, the blocks on the lower three rows are w_i * inv(J) * [r_i x]
             if self._do_couple_rotations:
-                coeffs[3:6, 6*i:6*i + 3] =  w_i * invJ_ri_x
+                coeffs[3:6, 6*i:6*i + 3] =  self.weights[i] * invJ_ri_x
 
         # If we're coupling rotations, there is -I_3x3 on the entries for theta_ref
         if self._do_couple_rotations:
@@ -143,7 +149,7 @@ class RBE3:
 
         elif i >= 0 and i < len(self.independent_nodes):
             self.independent_nodes[i] = node
-            
+
         else:
             raise IndexError(f'Index {i} out of range [-1, {len(self.independent_nodes)}]')
 
@@ -177,12 +183,11 @@ class RBE3:
         if xyzs is None:
             xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
 
-        xyz_c = np.average(xyzs, axis=0)
-        w_i = 1.0 / xyzs.shape[0]
+        xyz_c = np.average(xyzs, axis=0, weights=self.weights)
         I_3x3 = np.eye(3)
 
         J = np.zeros((3,3)) 
-        for xyz in xyzs:
+        for w_i, xyz in zip(self.weights, xyzs):
             r_i = xyz - xyz_c 
             J += w_i * (r_i@r_i * I_3x3 - np.outer(r_i, r_i))
 
