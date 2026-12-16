@@ -4,7 +4,7 @@ from math import isclose
 
 import warnings
 
-from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack
+from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray
 from numpy.linalg import solve, norm, LinAlgError
 
 from Pynite.LoadCombo import LoadCombo
@@ -12,6 +12,7 @@ from Pynite.Section import PLASTIC_TOL
 
 if TYPE_CHECKING:
     from Pynite.FEModel3D import FEModel3D
+    from Pynite.Node3D import Node3D
     from numpy import float64
     from numpy.typing import NDArray
     from scipy.sparse import lil_matrix
@@ -1782,3 +1783,38 @@ def _renumber(model: FEModel3D) -> None:
     # Number each quadrilateral in the model
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
+
+def _extract_stiffness_subdiagonal(nodes:List[Node3D], stiffness:NDArray[float64]|Tuple[List[int], List[int], List[float]]) -> NDArray[float64]:
+    """
+    Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
+
+    stiffness is either a single numpy array (dense) or the lists (rows, cols, data) used by scipy coo_matrix 
+
+    Returns an numpy array with the diagonal entries corresponding to the dofs of the given nodes. 
+    """
+    ndofs = 6 * len(nodes)
+    dofs = sorted([nodes[a//6].ID * 6 + (a % 6) for a in range(ndofs)])
+
+    if isinstance(stiffness, ndarray):
+        # Stiffness is a dense matrix, simply index out the dofs
+        return stiffness[dofs, dofs]
+    elif isinstance(stiffness, tuple) and len(stiffness) == 3:
+        # Stiffness is (rows, cols, data) for scipy coo_matrix
+        rows, cols, data = stiffness
+
+        # We need to sum over datas where dofs are equal (i.e the diagonal) and are in dofs
+        diag_entries = zeros(ndofs)
+        for i,j,kij in zip(rows, cols, data):
+            if i != j:
+                continue
+            if not i in dofs:
+                continue 
+            diag_entries[dofs.index(i)] += kij
+
+        return diag_entries
+    else:
+        raise TypeError(f'Stiffness was neither of type ndarray or 3-tuple')
+
+
+
+

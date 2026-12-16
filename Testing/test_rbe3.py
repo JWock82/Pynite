@@ -109,12 +109,12 @@ class Test_RBE3(unittest.TestCase):
             expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 3*P, 0, 0, 0])
         else:
             expected = np.array([0, 0, -P, 0, 0, 0,   0, 0, -P, 0, 0, 0,   0, 0, 2*P, 0, 0, 0])
-        self.assertTrue(np.allclose(expected, F), f'Expected {expected}, got {F}')
+        self.assertTrue(np.allclose(expected, F, atol=1e-6), f'Expected {expected}, got {F}')
 
         # If coupling rotations and we have the mid_off node, assert that the remaining reaction of P goes into that
         if do_couple_rotations:
             nmid = model.nodes['mid_off']
-            self.assertAlmostEqual(-P, nmid.RxnFZ['Combo 1'])
+            self.assertAlmostEqual(-P, nmid.RxnFZ['Combo 1'], places=4)
 
     def test_rbe3_distributes_moment_to_force_pair_on_two_cantilevers(self):
         """

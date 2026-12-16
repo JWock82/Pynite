@@ -24,6 +24,7 @@ from Pynite.MatFoundation import MatFoundation
 from Pynite import Analysis
 
 if TYPE_CHECKING:
+    from typing import Dict, List, Iterable
     from numpy import float64
     from numpy.typing import NDArray
 
@@ -1836,23 +1837,28 @@ class FEModel3D:
                 # Add the plate block directly to the dense matrix.
                 self._add_dense_block(Ke, dofs, plate_Ke)
 
-        # Add stiffness terms for each RBE3 in the model
-        # Penalty stiffness of 1e6 times highest stiffness in the model
-        penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max(data) if sparse else np.diag(K).max())
 
+        # Add stiffness terms for RBE3s
         for rbe3 in self.rbe3s.values():
+            # RBE3 penalty stiffness is scaled according to the highest stiffness around the element 
+            rbe_nodes = rbe3.nodes()
+            surrounding_stiffnesses:np.ndarray
+            if sparse:
+                surrounding_stiffnesses = Analysis._extract_stiffness_subdiagonal(rbe_nodes, (row, col, data))
+            else:
+                surrounding_stiffnesses = Analysis._extract_stiffness_subdiagonal(rbe_nodes, K)
+            
+            penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffnesses.max()
             rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
-            K_rbe = rbe3.K()
 
-            nodes = rbe3.nodes()
+            K_rbe = rbe3.K()
             ndofs = K_rbe.shape[0] # Size will vary based on number of dependent dofs
 
             for a in range(ndofs):
-
-                m = nodes[a//6].ID * 6 + (a % 6) # a//b is integer division, so 5//6 is 0, 6//6 is 1 and so on
+                m = rbe_nodes[a//6].ID * 6 + (a % 6) # a//b is integer division, so 5//6 is 0, 6//6 is 1 and so on
 
                 for b in range(ndofs):
-                    n = nodes[b//6].ID * 6 + (b % 6)
+                    n = rbe_nodes[b//6].ID * 6 + (b % 6)
 
                     if sparse:
                         row.append(m)
