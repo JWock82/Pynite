@@ -1837,20 +1837,28 @@ class FEModel3D:
                 # Add the plate block directly to the dense matrix.
                 self._add_dense_block(Ke, dofs, plate_Ke)
 
-        # Add stiffness terms for RBE3s
+        # RBE3
+        #  RBE3 penalty stiffness is scaled according to the highest stiffness around the element.
+        #  Before adding any terms, set stiffness the elements according to their surrounding stiffness
         for rbe3 in self.rbe3s.values():
-            # RBE3 penalty stiffness is scaled according to the highest stiffness around the element 
-            rbe_nodes = rbe3.nodes()
-            surrounding_stiffnesses:np.ndarray
             if sparse:
-                surrounding_stiffnesses = Analysis._extract_stiffness_subdiagonal(rbe_nodes, (row, col, data))
+                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), (row, col, data))
             else:
-                surrounding_stiffnesses = Analysis._extract_stiffness_subdiagonal(rbe_nodes, K)
+                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), K)
 
             # Calculate and set the penalty stiffness
-            penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffnesses.max()
+            penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffness.max()
+            if penalty_stiffness == 0.0:
+                # This can happen if there are multiple RBE3s chained and some nodes are connected to only RBE3s.
+                # In this case, fall back to a model derived stiffness. 
+                # This doesn't have to be scaled by RBE3_PENALTY_STIFFNESS_RATIO since it's the only stiffness that will couple these dofs
+                penalty_stiffness = max(data) if sparse else K.max()
+
             rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
 
+        # Add stiffness terms for RBE3s
+        for rbe3 in self.rbe3s.values():
+            rbe_nodes = rbe3.nodes()
             K_rbe = rbe3.K()
             ndofs = K_rbe.shape[0] # Size will vary based on number of dependent dofs
 
