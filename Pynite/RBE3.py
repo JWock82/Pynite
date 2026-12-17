@@ -6,6 +6,10 @@ from Pynite import FEModel3D
 from Pynite.Node3D import Node3D
 
 RBE3_PENALTY_STIFFNESS_RATIO = 1e+5
+"""
+Factor for how stiff the RBE3 should be compared to other stiffness around it. 
+A good factor balances solution accuracy with numerical performance. 
+"""
 
 class RBE3:
     """
@@ -57,7 +61,7 @@ class RBE3:
 
         :param penalty_stiffness: A penalty stiffness for this element. For the element to work as intended, 
                                   this stiffness must be higher than surrounding stiffnesses. 
-                                  A suggested value is 1e6 times the highest pre-existing stiffness in the model.
+                                  A suggested value is 1e5 times the highest pre-existing stiffness in the model.
                                   This value must be positive. 
         :type penalty_stiffness: float 
         """
@@ -90,7 +94,7 @@ class RBE3:
 
         I_3x3 = np.eye(3)
 
-        # Populate coefficient matrix with translation-translation parts. These are         
+        # Populate coefficient matrix with translation-translation parts. These are
         # [w_1, 0, 0, 0, 0, 0,    w_2, 0, 0, 0, 0, 0, ...,  -1, 0, 0, 0, 0, 0], 
         # [0, w_1, 0, 0, 0, 0,    0, w_2, 0, 0, 0, 0, ...,  0, -1, 0, 0, 0, 0], 
         # [0, 0, w_1, 0, 0, 0,    0, 0, w_2, 0, 0, 0, ...,  0, 0, -1, 0, 0, 0]
@@ -133,9 +137,11 @@ class RBE3:
         
         # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for any regular element 
         K_el = self._stiffness * (coeffs.T @ coeffs)
+
         # Scaling rows by a squared length scale makes it dimensionally consistent with the global K 
-        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference node
+        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference nodes
         K_el[3:6, :] *= length_scale ** 2
+
         return K_el
 
     def nodes(self) -> List[Node3D]:
@@ -204,9 +210,3 @@ class RBE3:
         return np.array([[0.0, -xyz[2], xyz[1]], 
                         [xyz[2], 0.0, -xyz[0]],
                         [-xyz[1], xyz[0], 0.0]])
-
-
-
-        
-
-

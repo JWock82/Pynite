@@ -1837,7 +1837,6 @@ class FEModel3D:
                 # Add the plate block directly to the dense matrix.
                 self._add_dense_block(Ke, dofs, plate_Ke)
 
-
         # Add stiffness terms for RBE3s
         for rbe3 in self.rbe3s.values():
             # RBE3 penalty stiffness is scaled according to the highest stiffness around the element 
@@ -1847,7 +1846,8 @@ class FEModel3D:
                 surrounding_stiffnesses = Analysis._extract_stiffness_subdiagonal(rbe_nodes, (row, col, data))
             else:
                 surrounding_stiffnesses = Analysis._extract_stiffness_subdiagonal(rbe_nodes, K)
-            
+
+            # Calculate and set the penalty stiffness
             penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffnesses.max()
             rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
 
