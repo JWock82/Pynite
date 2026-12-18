@@ -44,7 +44,7 @@ class RBE3:
         xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
         xyz_c = np.average(xyzs, axis=0, weights=self.weights)
 
-        on_centroid:bool = np.allclose(xyz_c, [reference_node.X, reference_node.Y, reference_node.Z])
+        on_centroid:bool = np.allclose(xyz_c, [reference_node.X, reference_node.Y, reference_node.Z], rtol=0)
         if on_centroid and not do_couple_rotations:
             return # In this case we're good without checking colinearity 
 
@@ -135,12 +135,13 @@ class RBE3:
         if self._do_couple_rotations:
             coeffs[3:6, -3:] = -I_3x3
         
+        # Scaling rows by a squared length scale makes it dimensionally consistent with the global K 
+        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference nodes
+        coeffs[3:6, :] *= length_scale
+
         # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for any regular element 
         K_el = self._stiffness * (coeffs.T @ coeffs)
 
-        # Scaling rows by a squared length scale makes it dimensionally consistent with the global K 
-        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference nodes
-        K_el[3:6, :] *= length_scale ** 2
 
         return K_el
 
