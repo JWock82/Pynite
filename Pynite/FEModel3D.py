@@ -1852,8 +1852,14 @@ class FEModel3D:
             if penalty_stiffness == 0.0:
                 # This can happen if there are multiple RBE3s chained and some nodes are connected to only RBE3s.
                 # In this case, fall back to a model derived stiffness. 
-                # This doesn't have to be scaled by RBE3_PENALTY_STIFFNESS_RATIO since it's the only stiffness that will couple these dofs
-                penalty_stiffness = max(data) if sparse else K.max()
+                # 
+                # The logic here deviates slightly from the above and between sparse/dense because 
+                # - max(data) is a maximum non-assembled stiffness
+                # - K.max() is assembled 
+                # - Neither is restricted to the diagonal (though max stiffnesses are almost always on the diagonal)
+                # This is done for simplicity. The ratio ensures that the stiffness is higher than other stiffnesses in the model regardless. 
+                # Assemblign the entire main diagonal of the global stiffness matrix would be unnecessarily slow on big models. 
+                penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max(data) if sparse else K.max())
 
             rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
 
