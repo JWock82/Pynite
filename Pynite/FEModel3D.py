@@ -3276,7 +3276,7 @@ class FEModel3D:
             rbe3s = [rbe3.name for rbe3 in self.rbe3s.values() if node in rbe3.nodes()]
 
             # Determine if the node is orphaned
-            if quads == [] and plates == [] and members == [] and springs == [] and rbe3s = []:
+            if quads == [] and plates == [] and members == [] and springs == [] and rbe3s == []:
                 orphaned = True
 
             # Add the orphaned nodes to the list of orphaned nodes
