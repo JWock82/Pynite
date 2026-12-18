@@ -3273,9 +3273,10 @@ class FEModel3D:
             plates = [plate.name for plate in self.plates.values() if plate.i_node == node or plate.j_node == node or plate.m_node == node or plate.n_node == node]
             members = [member.name for member in self.members.values() if member.i_node == node or member.j_node == node]
             springs = [spring.name for spring in self.springs.values() if spring.i_node == node or spring.j_node == node]
+            rbe3s = [rbe3.name for rbe3 in self.rbe3s.values() if node in rbe3.nodes()]
 
             # Determine if the node is orphaned
-            if quads == [] and plates == [] and members == [] and springs == []:
+            if quads == [] and plates == [] and members == [] and springs == [] and rbe3s = []:
                 orphaned = True
 
             # Add the orphaned nodes to the list of orphaned nodes
