@@ -1470,7 +1470,7 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
                     rbe_nodes = rbe3.nodes()
                     if node in rbe_nodes:
                         i_node = rbe_nodes.index(node)
-                        rbe_F = rbe3.F()
+                        rbe_F = rbe3.F(combo.name)
 
                         if node.support_DX: node.RxnFX[combo.name] += rbe_F[6*i_node + 0]
                         if node.support_DY: node.RxnFY[combo.name] += rbe_F[6*i_node + 1]
