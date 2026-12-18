@@ -643,7 +643,14 @@ class FEModel3D:
         if name in self.rbe3s:
             raise NameError(f"RBE3 name '{name}' already exists")
 
-        self.rbe3s[name] = RBE3(self, name, self.nodes[reference_node], [self.nodes[x] for x in independent_nodes], do_couple_rotations, weights)
+        # Lookup node names and safely handle exceptions
+        try:
+            independent_nodes = [self.nodes[node_name] for node_name in independent_nodes]
+            reference_node = self.nodes[reference_node]
+        except KeyError as e:
+            raise NameError(f"Node '{e.args[0]}' does not exist in the model")
+
+        self.rbe3s[name] = RBE3(self, name, reference_node, independent_nodes, do_couple_rotations, weights)
 
         return name
 
