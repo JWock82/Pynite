@@ -50,7 +50,7 @@ class RBE3:
 
         # If we get here, inertia tensor must be nonsingular for the element to work
         J = self._accumulate_inertia_tensor(None)
-        if np.isclose(0, np.linalg.det(J)):
+        if np.linalg.matrix_rank(J) < 3:
             raise ValueError(f'Independent nodes are colinear on RBE3: {", ".join((x.name for x in independent_nodes))}')
         
 
