@@ -1,9 +1,11 @@
-from typing import Iterable, List
+from __future__ import annotations
+from typing import TYPE_CHECKING, Iterable, List
 
 import numpy as np
 
-from Pynite import FEModel3D
-from Pynite.Node3D import Node3D
+if TYPE_CHECKING:
+    from Pynite.Node3D import Node3D
+    from Pynite.FEModel3D import FEModel3D
 
 RBE3_PENALTY_STIFFNESS_RATIO = 1e+5
 """
