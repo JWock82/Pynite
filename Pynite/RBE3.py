@@ -56,10 +56,9 @@ class RBE3:
             raise ValueError(f'Independent nodes are colinear on RBE3: {", ".join((x.name for x in independent_nodes))}')
         
 
-    def set_penalty_stiffness_if_undefined(self, penalty_stiffness):
+    def set_penalty_stiffness(self, penalty_stiffness):
         """
-        If a penalty stiffness is not yet defined for this element, sets it to the provided value. 
-        Does nothing if the penalty stiffness has been set previously. 
+        Sets the penalty stiffness to the provided value. 
 
         :param penalty_stiffness: A penalty stiffness for this element. For the element to work as intended, 
                                   this stiffness must be higher than surrounding stiffnesses. 
@@ -67,8 +66,7 @@ class RBE3:
                                   This value must be positive. 
         :type penalty_stiffness: float 
         """
-        if self._stiffness <= 0.0 and penalty_stiffness >= 0.0:
-            self._stiffness = penalty_stiffness
+        self._stiffness = penalty_stiffness
 
     def K(self):
         """

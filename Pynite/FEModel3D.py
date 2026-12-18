@@ -1861,7 +1861,7 @@ class FEModel3D:
                 # Assemblign the entire main diagonal of the global stiffness matrix would be unnecessarily slow on big models. 
                 penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max(data) if sparse else K.max())
 
-            rbe3.set_penalty_stiffness_if_undefined(penalty_stiffness)
+            rbe3.set_penalty_stiffness(penalty_stiffness)
 
         # Add stiffness terms for RBE3s
         for rbe3 in self.rbe3s.values():
