@@ -135,7 +135,7 @@ class RBE3:
         if self._do_couple_rotations:
             coeffs[3:6, -3:] = -I_3x3
         
-        # Scaling rows by a squared length scale makes it dimensionally consistent with the global K 
+        # Scaling rows by a length scale makes it dimensionally consistent with the global K 
         length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference nodes
         coeffs[3:6, :] *= length_scale
 
