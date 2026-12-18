@@ -631,14 +631,11 @@ class FEModel3D:
 
         :param name: A unique user-defined name for the RBE3. If None or "", a name will
                      be automatically assigned.
-        :type name: str
         :param reference_node: The name of the reference (dependent) node.
-        :type reference_node: str
         :param independent_nodes: An iterable of names of independent nodes
-        :type reference_node: Iterable[str]
         :param do_couple_rotations: If True, the rotations of the reference node will be coupled to the translations of the independent nodes. 
                                     If False, they will not be. If False, the reference node will therefore act as a moment hinge. 
-        :type do_couple_rotations: bool
+        :param weights: Weights. Must be the same number as the number of independent nodes. Defaults to one over the number of independent nodes. 
         """
 
         if not name:
