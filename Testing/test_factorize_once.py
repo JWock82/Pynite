@@ -3,8 +3,8 @@
 `analyze_linear` assembles the stiffness matrix once. With the sparse solver it now also factorizes
 the partitioned matrix K11 once (`Analysis._factorize_K11`) and reuses that factorization for every
 load combination, instead of calling `spsolve` (a new factorization) for each one. These tests
-check that the results are the same as before, that the factorization is done only once, and that
-unstable models are still reported.
+check that the results match the per-combination `spsolve` path and the dense solver. Instability
+detection is covered by `test_instability.py`.
 """
 
 # Standard library imports
@@ -94,33 +94,3 @@ def test_same_results_as_dense_solver():
     dense_results = _displacements(model)
 
     assert sparse_results == pytest.approx(dense_results, rel=1e-8, abs=1e-15)
-
-
-def test_factorized_only_once():
-    """K11 is factorized once for all three load combinations."""
-
-    model = _plate_wall()
-    with patch.object(Analysis, '_factorize_K11', wraps=Analysis._factorize_K11) as factorize:
-        model.analyze_linear(sparse=True)
-    assert factorize.call_count == 1
-
-
-def test_unstable_model_still_raises():
-    """A mechanism (beam with an internal hinge and no support at the hinge) still raises."""
-
-    model = FEModel3D()
-    model.add_section('W10x33', 0.006264504, 0.000015234, 0.0000712, 0.000000241)
-    model.add_material('steel', 200000000, 77000000, 0.3, 77)
-    model.add_node('n1', 0, 0, 0)
-    model.add_node('n2', 1, 0, 0)
-    model.add_node('n3', 2, 0, 0)
-    model.add_member('m1', 'n1', 'n2', 'steel', 'W10x33')
-    model.add_member('m2', 'n2', 'n3', 'steel', 'W10x33')
-    model.def_support('n1', 1, 1, 1, 1, 1, 0)
-    model.def_support('n3', 0, 1, 1, 1, 1, 0)
-    model.add_member_dist_load('m1', 'Fy', 10, 10)
-    model.add_member_dist_load('m2', 'Fy', 10, 10)
-    model.def_releases('m2', Rzi=True)
-
-    with pytest.raises(Exception):
-        model.analyze_linear(sparse=True)

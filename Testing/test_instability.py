@@ -30,6 +30,15 @@ class TestInstabilityDetection(unittest.TestCase):
         with self.assertRaises(Exception):
             model.analyze(sparse=False, check_statics=False)
 
+    def test_hinge_mechanism_raises_linear(self):
+        # `analyze_linear` factorizes K11 once and reuses it for every load combination (#364);
+        # a mechanism must still raise on both solver paths.
+        for sparse in (True, False):
+            with self.subTest(sparse=sparse):
+                model = self._hinge_mechanism()
+                with self.assertRaises(Exception):
+                    model.analyze_linear(sparse=sparse, check_statics=False)
+
     def test_unsupported_member_raises(self):
         # Issue #255, scenario 1: a single member with no supports (six rigid body modes).
         for sparse in (True, False):
