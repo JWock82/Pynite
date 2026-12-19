@@ -74,6 +74,9 @@ Here's a list of projects that use Pynite:
 * Phaenotyp (https://github.com/bewegende-Architektur/Phaenotyp) (https://youtu.be/shloSw9HjVI)
 
 # What's New?
+3.3.1
+* `analyze_linear()` with the sparse solver now factorizes the stiffness matrix once and reuses it for every load combination, instead of refactorizing it for each one. Models with many load combinations solve noticeably faster. Results are unchanged, and unstable models are still reported.
+
 3.3.0
 * Pushover analysis has been overhauled and is now validated against the published first- and second-order inelastic examples of *Matrix Structural Analysis, 2nd Edition* (McGuire, Gallagher & Ziemian): Examples 8.6, 10.4 through 10.8, and 12.5. These examples are now part of Pynite's test suite.
 * Pushover analysis now detects collapse. When plastic hinges form a mechanism, or the structure reaches a stability limit point, the analysis stops and reports the collapse load. Previously, results past collapse were unreliable.
