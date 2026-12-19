@@ -86,7 +86,8 @@ class RBE3:
         # Position of reference node
         xyz_ref = np.array([self.reference_node.X, self.reference_node.Y, self.reference_node.Z])
 
-        # Populate coefficient matrix. This has 6 columns per node including the reference node, 3 or 6 rows depending on whether we couple rotation or not
+        # Populate coefficient matrix. This has 6 columns per node including the reference node, 
+        # 3 or 6 rows depending on whether we couple rotation or not
         if self._do_couple_rotations:
             coeffs = np.zeros((6, 6*(nnodes + 1)))
         else:
@@ -98,8 +99,10 @@ class RBE3:
         # [w_1, 0, 0, 0, 0, 0,    w_2, 0, 0, 0, 0, 0, ...,  -1, 0, 0, 0, 0, 0], 
         # [0, w_1, 0, 0, 0, 0,    0, w_2, 0, 0, 0, 0, ...,  0, -1, 0, 0, 0, 0], 
         # [0, 0, w_1, 0, 0, 0,    0, 0, w_2, 0, 0, 0, ...,  0, 0, -1, 0, 0, 0]
-        # Because (considering translations only) we have sum(w_i * u_i) = u_ref => sum(w_i * u_i) - u_ref = 0.0
-        # These are all we need if (1) we are not coupling rotations and (2) reference node coincides with the centroid
+        # Because (considering translations only) we have 
+        # sum(w_i * u_i) = u_ref => sum(w_i * u_i) - u_ref = 0.0
+        # These are all we need if (1) we are not coupling rotations and 
+        # (2) reference node coincides with the centroid
         for i in range(nnodes):
             coeffs[0:3, 6*i:6*i+3] = self.weights[i] * I_3x3
 
@@ -115,8 +118,9 @@ class RBE3:
         # Accumulate inertia tensor of the independent node arrangement
         J = self._accumulate_inertia_tensor(xyzs)
 
-        # If the reference node is offset from the centroid, there are additional coupling terms on the (w_i * I_3x3) blocks 
-        # because the reference node gets an extra displacement that is (centroid rotation x (xyz_ref - xyz_c)) 
+        # If the reference node is offset from the centroid, there are additional coupling terms 
+        # on the (w_i * I_3x3) blocks because the reference node gets an extra displacement 
+        # that is (centroid rotation x (xyz_ref - xyz_c)) 
         # Skew symmetric matrices [r×] are used do cross products with the coefficient matrix
         r_ref_x = self._skew_symmetric(xyz_ref - xyz_c)
         for i,xyz in enumerate(xyzs):
@@ -136,10 +140,11 @@ class RBE3:
             coeffs[3:6, -3:] = -I_3x3
         
         # Scaling rows by a length scale makes it dimensionally consistent with the global K 
-        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) # Average distance between outer node and reference nodes
+        # We'll use the average distance between outer node and reference nodes
+        length_scale = np.average(np.linalg.norm(xyzs - xyz_ref, axis=1)) 
         coeffs[3:6, :] *= length_scale
 
-        # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for any regular element 
+        # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for other elements
         K_el = self._stiffness * (coeffs.T @ coeffs)
 
 
@@ -147,7 +152,8 @@ class RBE3:
 
     def nodes(self) -> List[Node3D]:
         """
-        Returns a list with the independent nodes as well as the reference node. Reference node comes last. 
+        Returns a list with the independent nodes as well as the reference node. 
+        Reference node comes last. 
         """
         return [*self.independent_nodes, self.reference_node]
 
