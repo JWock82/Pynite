@@ -1864,7 +1864,7 @@ class FEModel3D:
                 # - Neither is restricted to the diagonal (though max stiffnesses are almost always on the diagonal)
                 # This is done for simplicity. The ratio ensures that the stiffness is higher than other stiffnesses in the model regardless. 
                 # Assemblign the entire main diagonal of the global stiffness matrix would be unnecessarily slow on big models. 
-                penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max((data.max() for data in data_parts)) if sparse else Ke.max())
+                penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max((data.max(initial=0) for data in data_parts)) if sparse else Ke.max())
 
             rbe3.set_penalty_stiffness(penalty_stiffness)
 
