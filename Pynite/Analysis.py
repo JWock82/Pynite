@@ -4,7 +4,7 @@ from math import isclose
 
 import warnings
 
-from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray, concatenate, bincount, diag
+from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray, concatenate, bincount, diag, copy
 from numpy.linalg import solve, norm, LinAlgError
 
 from Pynite.LoadCombo import LoadCombo
@@ -1784,7 +1784,7 @@ def _renumber(model: FEModel3D) -> None:
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
 
-def _extract_stiffness_subdiagonal(dofs:NDArray[int64], stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
+def _extract_stiffness_diagonal(stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
     """
     Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
 
@@ -1794,8 +1794,8 @@ def _extract_stiffness_subdiagonal(dofs:NDArray[int64], stiffness:NDArray[float6
     Returns an numpy array with the diagonal entries corresponding to the dofs of the given nodes. 
     """
     if isinstance(stiffness, ndarray):
-        # Stiffness is a dense matrix, simply index out the dofs
-        return diag(stiffness)[dofs]
+        # Stiffness is a dense matrix, simply extract the diagonal
+        return copy(diag(stiffness))
     elif isinstance(stiffness, tuple) and len(stiffness) == 3:
         # Stiffness is (rows, cols, data) for scipy coo_matrix
         rows, cols, data = stiffness
@@ -1809,9 +1809,9 @@ def _extract_stiffness_subdiagonal(dofs:NDArray[int64], stiffness:NDArray[float6
         # Use bincount to assemble stiffness
         # bincount sums weights per distinct dofs (first argument), so for example 
         # bincount([0, 1, 1, 2], [100, 100, 100, 100]) == [100, 200, 100] just like stiffness assembly
-        diag_stiffness = bincount(rows[mask], data[mask], minlength=dofs.max() + 1)
+        diag_stiffness = bincount(rows[mask], data[mask], minlength=(2 *  max(cols.max(), rows.max())))
 
-        return diag_stiffness[dofs]
+        return diag_stiffness
     else:
         raise TypeError(f'Stiffness was neither of type ndarray or 3-tuple')
 

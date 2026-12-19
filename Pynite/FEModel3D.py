@@ -1844,35 +1844,26 @@ class FEModel3D:
 
         # RBE3
         #  RBE3 penalty stiffness is scaled according to the highest stiffness around the element.
-        #  Before adding any terms, set stiffness the elements according to their surrounding stiffness
-        for rbe3 in self.rbe3s.values():
-            dofs = self._build_dof_vector(*rbe3.nodes())
-            # Extract diagonal stiffnesses surrounding RBE3 because the RBE3 penalty stiffness will be scaled by that
-            if sparse:
-                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, (row_parts, col_parts, data_parts))
-            else:
-                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, Ke)
-
-            # Calculate and set the penalty stiffness
-            penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffness.max()
-            if penalty_stiffness == 0.0:
-                # This can happen if there are multiple RBE3s chained and some nodes are connected to only RBE3s.
-                # In this case, fall back to a model derived stiffness. 
-                dofs = np.arange(6 * len(self.nodes))
-                if sparse:
-                    model_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, (row_parts, col_parts, data_parts))
-                else:
-                    model_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, Ke)
-
-                penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * model_stiffness.max()
-
-            rbe3.set_penalty_stiffness(penalty_stiffness)
+        #  Before adding any RBE3s, extract the current stiffness diagonal
+        stiffness_diagonal = Analysis._extract_stiffness_diagonal((row_parts, col_parts, data_parts) if sparse else Ke)
 
         # Add stiffness terms for RBE3s
         for rbe3 in self.rbe3s.values():
-            rbe_nodes = rbe3.nodes()
+            dofs = self._build_dof_vector(*rbe3.nodes())
+
+            # Base stiffness should be the max stiffness around the RBE3 
+            base_stiffness = stiffness_diagonal[dofs].max()
+
+            if base_stiffness == 0.0:
+                # This can happen if there are multiple RBE3s chained and some nodes are connected to only RBE3s.
+                # In this case, fall back to a model derived stiffness. 
+                base_stiffness = stiffness_diagonal.max()
+
+            # Scale nase stiffness by big factor and set as penalty stiffness
+            rbe3.set_penalty_stiffness(RBE3_PENALTY_STIFFNESS_RATIO * base_stiffness)
+
+            # Now get stiffness matrix
             rbe3_Ke = rbe3.K()
-            dofs = self._build_dof_vector(*rbe_nodes)
 
             if sparse:
                 self._append_sparse_block(dofs, rbe3_Ke, row_parts, col_parts, data_parts)
