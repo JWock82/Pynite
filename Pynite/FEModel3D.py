@@ -24,7 +24,7 @@ from Pynite.MatFoundation import MatFoundation
 from Pynite import Analysis
 
 if TYPE_CHECKING:
-    from typing import Dict, List, Iterable
+    from typing import Iterable
     from numpy import float64
     from numpy.typing import NDArray
 
@@ -52,7 +52,7 @@ class FEModel3D:
         self.plates: dict[str, Plate3D] = {}           # A dictionary of the model's rectangular plates
         self.meshes: dict[str, Mesh] = {}              # A dictionary of the model's meshes
         self.shear_walls: dict[str, ShearWall] = {}    # A dictionary of the model's shear walls
-        self.rbe3s : Dict[str, RBE3] = {}              # A dictionary of the model's rbe3s  
+        self.rbe3s : dict[str, RBE3] = {}              # A dictionary of the model's rbe3s
         self.mats: dict[str, MatFoundation] = {}       # A dictionary of the model's mat foundations
         self.load_combos: dict[str, LoadCombo] = {}    # A dictionary of the model's load combinations
         self._D: dict[str, NDArray[float64]] = {}      # A dictionary of the model's nodal displacements by load combination
