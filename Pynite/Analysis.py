@@ -1,10 +1,10 @@
 from __future__ import annotations  # Allows more recent type hints features
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable
 from math import isclose
 
 import warnings
 
-from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray, concatenate, bincount
+from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray, concatenate, bincount, diag
 from numpy.linalg import solve, norm, LinAlgError
 
 from Pynite.LoadCombo import LoadCombo
@@ -1784,21 +1784,18 @@ def _renumber(model: FEModel3D) -> None:
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
 
-def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
+def _extract_stiffness_subdiagonal(dofs:NDArray[int], stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
     """
     Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
 
     stiffness is either a single numpy array (dense) or the lists 
-    (row_parts, col_parts, data_parts) used in EModel3D.Ke()
+    (row_parts, col_parts, data_parts) used in FEModel3D.Ke()
 
     Returns an numpy array with the diagonal entries corresponding to the dofs of the given nodes. 
     """
-    ndofs = 6 * len(nodes)
-    dofs = sorted([nodes[a//6].ID * 6 + (a % 6) for a in range(ndofs)])
-
     if isinstance(stiffness, ndarray):
         # Stiffness is a dense matrix, simply index out the dofs
-        return stiffness[dofs, dofs]
+        return diag(stiffness)[dofs]
     elif isinstance(stiffness, tuple) and len(stiffness) == 3:
         # Stiffness is (rows, cols, data) for scipy coo_matrix
         rows, cols, data = stiffness
@@ -1812,9 +1809,9 @@ def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64
         # Use bincount to assemble stiffness
         # bincount sums weights per distinct dofs (first argument), so for example 
         # bincount([0, 1, 1, 2], [100, 100, 100, 100]) == [100, 200, 100] just like stiffness assembly
-        diag = bincount(rows[mask], data[mask], minlength=6 * max(n.ID for n in nodes) + 6)[dofs]
+        diag_stiffness = bincount(rows[mask], data[mask], minlength=dofs.max() + 1)
 
-        return diag
+        return diag_stiffness[dofs]
     else:
         raise TypeError(f'Stiffness was neither of type ndarray or 3-tuple')
 

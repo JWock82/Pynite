@@ -1846,21 +1846,23 @@ class FEModel3D:
         #  RBE3 penalty stiffness is scaled according to the highest stiffness around the element.
         #  Before adding any terms, set stiffness the elements according to their surrounding stiffness
         for rbe3 in self.rbe3s.values():
+            dofs = self._build_dof_vector(*rbe3.nodes())
             # Extract diagonal stiffnesses surrounding RBE3 because the RBE3 penalty stiffness will be scaled by that
             if sparse:
-                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), (row_parts, col_parts, data_parts))
+                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, (row_parts, col_parts, data_parts))
             else:
-                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), Ke)
+                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, Ke)
 
             # Calculate and set the penalty stiffness
             penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffness.max()
             if penalty_stiffness == 0.0:
                 # This can happen if there are multiple RBE3s chained and some nodes are connected to only RBE3s.
                 # In this case, fall back to a model derived stiffness. 
+                dofs = np.arange(6 * len(self.nodes))
                 if sparse:
-                    model_stiffness = Analysis._extract_stiffness_subdiagonal(list(self.nodes.values()), (row_parts, col_parts, data_parts))
+                    model_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, (row_parts, col_parts, data_parts))
                 else:
-                    model_stiffness = Analysis._extract_stiffness_subdiagonal(list(self.nodes.values()), Ke)
+                    model_stiffness = Analysis._extract_stiffness_subdiagonal(dofs, Ke)
 
                 penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * model_stiffness.max()
 
