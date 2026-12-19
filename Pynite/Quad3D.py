@@ -768,6 +768,10 @@ class Quad3D:
                     # Sum the pressures
                     p -= factor*pressure[0]
 
+        # With no pressure in this load combination, the fixed end reactions are all zero
+        if p == 0:
+            return np.zeros((24, 1))
+
         fer = (Hw(-gp, -gp).T*p*det(self.J(-gp, -gp))
              + Hw( gp, -gp).T*p*det(self.J( gp, -gp))
              + Hw( gp,  gp).T*p*det(self.J( gp,  gp))
@@ -817,7 +821,7 @@ class Quad3D:
         """
 
         # Calculate and return the global force vector
-        return inv(self.T()) @ self.f(combo_name)
+        return self.T().T @ self.f(combo_name)
 
     def D(self, combo_name:str='Combo 1') -> NDArray[float64]:
         '''
@@ -875,7 +879,7 @@ class Quad3D:
         T = self.T()
 
         # Calculate and return the stiffness matrix in global coordinates
-        return inv(T) @ self.ke() @ T
+        return T.T @ self.ke() @ T
 
     # Global fixed end reaction vector
     def FER(self, combo_name:str='Combo 1') -> NDArray[float64]:
@@ -890,7 +894,7 @@ class Quad3D:
         '''
         
         # Calculate and return the fixed end reaction vector
-        return inv(self.T()) @ self.fer(combo_name)
+        return self.T().T @ self.fer(combo_name)
   
     def T(self) -> NDArray[float64]:
         """
