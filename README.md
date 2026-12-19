@@ -77,6 +77,7 @@ Here's a list of projects that use Pynite:
 3.3.1
 * `analyze_linear()` with the sparse solver now factorizes the stiffness matrix once and reuses it for every load combination, instead of refactorizing it for each one. Models with many load combinations solve noticeably faster. Results are unchanged, and unstable models are still reported.
 * Faster quad analysis: quads with no pressure in a load combination skip the fixed-end reaction calculation, and quad coordinate transformations use transposes instead of matrix inversions.
+* The PyVista renderer's `screenshot()` now returns an image for display in Jupyter when `filepath='console'` (or a `BytesIO` with `'BytesIO'`), matching the VTK renderer, instead of writing a file with that name.
 
 3.3.0
 * Pushover analysis has been overhauled and is now validated against the published first- and second-order inelastic examples of *Matrix Structural Analysis, 2nd Edition* (McGuire, Gallagher & Ziemian): Examples 8.6, 10.4 through 10.8, and 12.5. These examples are now part of Pynite's test suite.

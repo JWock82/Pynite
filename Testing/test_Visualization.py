@@ -429,22 +429,15 @@ def test_screenshots(renderer, path, tmp_path):
     """
     Validate screenshot outputs for both renderer types.
 
-    VTKRenderer:
-        - Returns an IPython Image or BytesIO object depending on filepath
-    PVRenderer:
-        - Usually returns None, but still generates an image internally
+    Both renderers return an IPython Image or BytesIO object depending on filepath.
     """
     result = renderer.screenshot(filepath=path, interact=False)
 
-    if hasattr(renderer, "plotter"):  # PVRenderer (PyVista-based)
-        # Screenshot likely returns None, so validate image array instead
-        img = renderer.plotter.screenshot(return_img=True)
-        assert img is not None and hasattr(img, "shape") and len(img.shape) in (2, 3)
-    else:  # VTKRenderer (VTK window-based)
-        if path == "BytesIO":
-            assert isinstance(result, BytesIO)
-        else:
-            assert isinstance(result, Image)
+    # Both renderers return the image in memory for 'BytesIO' and 'console'
+    if path == "BytesIO":
+        assert isinstance(result, BytesIO)
+    else:
+        assert isinstance(result, Image)
 
 
 def test_screenshot_to_file(renderer, tmp_path):

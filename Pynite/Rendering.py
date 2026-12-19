@@ -330,17 +330,30 @@ class Renderer:
             #      no attribute 'check_attribute'" exception that would otherwise appear.
             self.plotter.deep_clean()
 
-    def screenshot(self, filepath: str = './Pynite_Image.png', interact: bool = True, reset_camera: bool = False) -> None:
+    def screenshot(self, filepath: str = './Pynite_Image.png', interact: bool = True, reset_camera: bool = False):
         """Save a screenshot of the rendered model.
 
         In non-Jupyter environments, if ``interact=True`` the user can adjust
         the view before taking the screenshot (press ``'q'`` to proceed).
         For Jupyter, use ``render_model`` to set the scene before ``screenshot``.
 
-        :param str filepath: File path to write PNG image (default ``'./Pynite_Image.png'``).
+        :param str filepath: Destination for the PNG. ``'console'`` returns an IPython ``Image``
+            that can be displayed in a Jupyter console; ``'BytesIO'`` returns a ``BytesIO`` object;
+            any other value is treated as a file path (default ``'./Pynite_Image.png'``).
         :param bool interact: Allow user interaction before screenshot (default ``True``).
         :param bool reset_camera: Reset camera to original view (default ``False``).
+        :returns: ``Image`` when ``filepath='console'``, ``BytesIO`` when ``filepath='BytesIO'``,
+            otherwise ``None`` after writing to disk.
+        :rtype: IPython.display.Image | io.BytesIO | None
         """
+
+        # 'console' and 'BytesIO' capture the PNG in memory, matching the VTK renderer
+        in_memory = filepath in ('console', 'BytesIO')
+        if in_memory:
+            from io import BytesIO
+            target = BytesIO()
+        else:
+            target = filepath
 
         # Update the plotter with the latest geometry
         # Use off_screen=False for interactive mode, off_screen=True for non-interactive
@@ -359,14 +372,21 @@ class Renderer:
             # Note: auto_close=False keeps the plotter active for subsequent calls.
             self.plotter.show(
                 title='Pynite - Simple Finite Element Anlaysis for Python',
-                screenshot=filepath,
+                screenshot=target,
                 auto_close=False
                 )
         else:
             # For non-interactive mode, render the scene and capture screenshot without interaction.
             # The plotter was created in off-screen mode by _refresh_plotter during update().
             self.plotter.render()
-            self.plotter.screenshot(filepath)
+            self.plotter.screenshot(target)
+
+        if filepath == 'console':
+            from IPython.display import Image
+            return Image(target.getvalue())
+        elif filepath == 'BytesIO':
+            target.seek(0)
+            return target
 
     def _refresh_plotter(self, off_screen: bool = False) -> None:
         """Create a fresh plotter object, preserving camera position and window size.
