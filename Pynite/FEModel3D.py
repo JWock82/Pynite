@@ -1847,7 +1847,7 @@ class FEModel3D:
         #  Before adding any terms, set stiffness the elements according to their surrounding stiffness
         for rbe3 in self.rbe3s.values():
             if sparse:
-                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), (row, col, data))
+                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), (row_parts, col_parts, data_parts))
             else:
                 surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), Ke)
 
@@ -1863,7 +1863,7 @@ class FEModel3D:
                 # - Neither is restricted to the diagonal (though max stiffnesses are almost always on the diagonal)
                 # This is done for simplicity. The ratio ensures that the stiffness is higher than other stiffnesses in the model regardless. 
                 # Assemblign the entire main diagonal of the global stiffness matrix would be unnecessarily slow on big models. 
-                penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max(data) if sparse else K.max())
+                penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * (max((data.max() for data in data_parts)) if sparse else Ke.max())
 
             rbe3.set_penalty_stiffness(penalty_stiffness)
 
@@ -1874,7 +1874,7 @@ class FEModel3D:
             dofs = self._build_dof_vector(*rbe_nodes)
 
             if sparse:
-                self._append_sparse_block(rbe3_Ke)
+                self._append_sparse_block(dofs, rbe3_Ke, row_parts, col_parts, data_parts)
             else:
                 self._add_dense_block(Ke, dofs, rbe3_Ke)
 

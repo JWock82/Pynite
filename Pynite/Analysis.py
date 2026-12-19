@@ -1784,7 +1784,7 @@ def _renumber(model: FEModel3D) -> None:
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
 
-def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64]|tuple[list[int], list[int], list[float]]) -> NDArray[float64]:
+def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
     """
     Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
 
@@ -1800,16 +1800,17 @@ def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64
         return stiffness[dofs, dofs]
     elif isinstance(stiffness, tuple) and len(stiffness) == 3:
         # Stiffness is (rows, cols, data) for scipy coo_matrix
-        rows, cols, data = stiffness
+        rowss, colss, datas = stiffness
 
         # We need to sum over datas where dofs are equal (i.e the diagonal) and are in dofs
         diag_entries = zeros(ndofs)
-        for i,j,kij in zip(rows, cols, data):
-            if i != j:
-                continue
-            if not i in dofs:
-                continue 
-            diag_entries[dofs.index(i)] += kij
+        for rows, cols, datas in zip(rowss, colss, datas):
+            for i,j,kij in zip(rows, cols, datas):
+                if i != j:
+                    continue
+                if not i in dofs:
+                    continue 
+                diag_entries[dofs.index(i)] += kij
 
         return diag_entries
     else:
