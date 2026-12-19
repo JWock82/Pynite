@@ -4,7 +4,7 @@ from math import isclose
 
 import warnings
 
-from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray
+from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray, concatenate, bincount
 from numpy.linalg import solve, norm, LinAlgError
 
 from Pynite.LoadCombo import LoadCombo
@@ -1800,19 +1800,21 @@ def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64
         return stiffness[dofs, dofs]
     elif isinstance(stiffness, tuple) and len(stiffness) == 3:
         # Stiffness is (rows, cols, data) for scipy coo_matrix
-        rowss, colss, datas = stiffness
+        rows, cols, data = stiffness
 
         # We need to sum over datas where dofs are equal (i.e the diagonal) and are in dofs
-        diag_entries = zeros(ndofs)
-        for rows, cols, datas in zip(rowss, colss, datas):
-            for i,j,kij in zip(rows, cols, datas):
-                if i != j:
-                    continue
-                if not i in dofs:
-                    continue 
-                diag_entries[dofs.index(i)] += kij
+        rows = concatenate(rows)
+        cols = concatenate(cols)
+        data = concatenate(data)
 
-        return diag_entries
+        mask = (rows == cols) # This will mask out diagonal entries
+        dofs = rows[mask]
+        # Use bincount to assemble stiffness
+        # bincount sums weights per distinct dofs (first argument), so for example 
+        # bincount([0, 1, 1, 2], [100, 100, 100, 100]) == [100, 200, 100] just like stiffness assembly
+        diag = bincount(dofs, data[mask])
+
+        return diag
     else:
         raise TypeError(f'Stiffness was neither of type ndarray or 3-tuple')
 
