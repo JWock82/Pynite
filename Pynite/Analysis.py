@@ -1784,7 +1784,7 @@ def _renumber(model: FEModel3D) -> None:
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
 
-def _extract_stiffness_subdiagonal(nodes:List[Node3D], stiffness:NDArray[float64]|Tuple[List[int], List[int], List[float]]) -> NDArray[float64]:
+def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64]|tuple[list[int], list[int], list[float]]) -> NDArray[float64]:
     """
     Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
 

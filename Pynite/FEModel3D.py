@@ -1849,7 +1849,7 @@ class FEModel3D:
             if sparse:
                 surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), (row, col, data))
             else:
-                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), K)
+                surrounding_stiffness = Analysis._extract_stiffness_subdiagonal(rbe3.nodes(), Ke)
 
             # Calculate and set the penalty stiffness
             penalty_stiffness = RBE3_PENALTY_STIFFNESS_RATIO * surrounding_stiffness.max()
@@ -1870,21 +1870,13 @@ class FEModel3D:
         # Add stiffness terms for RBE3s
         for rbe3 in self.rbe3s.values():
             rbe_nodes = rbe3.nodes()
-            K_rbe = rbe3.K()
-            ndofs = K_rbe.shape[0] # Size will vary based on number of dependent dofs
+            rbe3_Ke = rbe3.K()
+            dofs = self._build_dof_vector(*rbe_nodes)
 
-            for a in range(ndofs):
-                m = rbe_nodes[a//6].ID * 6 + (a % 6) # a//b is integer division, so 5//6 is 0, 6//6 is 1 and so on
-
-                for b in range(ndofs):
-                    n = rbe_nodes[b//6].ID * 6 + (b % 6)
-
-                    if sparse:
-                        row.append(m)
-                        col.append(n)
-                        data.append(K_rbe[a, b])
-                    else:
-                        K[m, n] += K_rbe[a, b]
+            if sparse:
+                self._append_sparse_block(rbe3_Ke)
+            else:
+                self._add_dense_block(Ke, dofs, rbe3_Ke)
 
 
         if sparse:
