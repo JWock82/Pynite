@@ -1788,7 +1788,8 @@ def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64
     """
     Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
 
-    stiffness is either a single numpy array (dense) or the lists (rows, cols, data) used by scipy coo_matrix 
+    stiffness is either a single numpy array (dense) or the lists 
+    (row_parts, col_parts, data_parts) used in EModel3D.Ke()
 
     Returns an numpy array with the diagonal entries corresponding to the dofs of the given nodes. 
     """
@@ -1808,11 +1809,10 @@ def _extract_stiffness_subdiagonal(nodes:list[Node3D], stiffness:NDArray[float64
         data = concatenate(data)
 
         mask = (rows == cols) # This will mask out diagonal entries
-        dofs = rows[mask]
         # Use bincount to assemble stiffness
         # bincount sums weights per distinct dofs (first argument), so for example 
         # bincount([0, 1, 1, 2], [100, 100, 100, 100]) == [100, 200, 100] just like stiffness assembly
-        diag = bincount(dofs, data[mask])
+        diag = bincount(rows[mask], data[mask], minlength=6 * max(n.ID for n in nodes) + 6)[dofs]
 
         return diag
     else:
