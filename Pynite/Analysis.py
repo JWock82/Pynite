@@ -13,7 +13,7 @@ from Pynite.Section import PLASTIC_TOL
 if TYPE_CHECKING:
     from Pynite.FEModel3D import FEModel3D
     from Pynite.Node3D import Node3D
-    from numpy import float64
+    from numpy import float64, int64
     from numpy.typing import NDArray
     from scipy.sparse import lil_matrix
 
@@ -1784,7 +1784,7 @@ def _renumber(model: FEModel3D) -> None:
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
 
-def _extract_stiffness_subdiagonal(dofs:NDArray[int], stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
+def _extract_stiffness_subdiagonal(dofs:NDArray[int64], stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
     """
     Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
 
