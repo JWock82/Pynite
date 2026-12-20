@@ -1845,7 +1845,7 @@ class FEModel3D:
         # RBE3
         #  RBE3 penalty stiffness is scaled according to the highest stiffness around the element.
         #  Before adding any RBE3s, extract the current stiffness diagonal
-        stiffness_diagonal = Analysis._extract_stiffness_diagonal((row_parts, col_parts, data_parts) if sparse else Ke)
+        stiffness_diagonal = Analysis._extract_stiffness_diagonal((row_parts, col_parts, data_parts) if sparse else Ke, 6 * len(self.nodes))
 
         # Add stiffness terms for RBE3s
         for rbe3 in self.rbe3s.values():
