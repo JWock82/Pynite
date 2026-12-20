@@ -885,6 +885,74 @@ class Test_RBE3(unittest.TestCase):
             tip_displacement = model.nodes[node_name].DZ['Combo 1']
             self.assertAlmostEqual(1.0, tip_displacement/cantilever_displacement, places=6, msg=f'{node_name}')
 
+    def test_rbe3_forces_correct_for_all_combos_with_tension_only_spring(self):
+        """
+        Same model as test_rbe3_distributes_equal_on_three_cantilevers_centered,
+        but with a stiff tension-only spring from N2 down to a fixed node G.
+        The load combo 'UP' lifts the tips so the spring is active, 'DOWN' pushes them down so the spring is inactive.
+        The model stiffness around the RBE3 therefore differs between the combos.
+
+        Regardless of that, the RBE3 force for each combo must be the load applied in that combo,
+        split equally to the independent nodes, no matter which combo was analyzed last.
+        """
+        model = FEModel3D()
+
+        # Add nodes
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
+
+        model.add_node('N3', 3, 0, 0)
+        model.add_node('N4', 4, 0, 0)
+
+        model.add_node('N5', 2, -2, 0)
+        model.add_node('N6', 2, -1, 0)
+
+        model.add_node('mid', 2, -1/3, 0) # Midpoint of N2, N3, N6
+
+        model.add_node('G', 1, 0, -1) # Below N2, for the spring
+
+        # Fixed at the ends
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('N5', *([True]*6))
+        model.def_support('G', *([True]*6))
+
+        # Define material and section
+        E = 2.0e9
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create members
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+        model.add_member('M3', 'N5', 'N6', 'Steel', 'Sec')
+
+        # Create a tension-only spring which is much stiffer than the members. It is active only when N2 moves up
+        model.add_spring('S', 'G', 'N2', 1e9, tension_only=True)
+
+        # Create RBE3
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'N6'])
+
+        # Add loads
+        P = 1000
+        model.add_node_load('mid', 'FZ', 3*P, case='up')   # Upwards, spring active
+        model.add_node_load('mid', 'FZ', -3*P, case='down')  # Downwards, spring inactive
+        model.add_load_combo('UP', {'up': 1.0})
+        model.add_load_combo('DOWN', {'down': 1.0})
+
+        model.analyze()
+
+        # Assert forces on the element are the applied load split equally to the independent nodes for both combos
+        for combo_name, load in [('UP', 3*P), ('DOWN', -3*P)]:
+            F = model.rbe3s['RBE3'].F(combo_name)
+
+            expected = np.array([0, 0, -load/3, 0, 0, 0,   0, 0, -load/3, 0, 0, 0,   0, 0, -load/3, 0, 0, 0,   0, 0, load, 0, 0, 0])
+            self.assertTrue(np.allclose(expected, F, atol=1e-3), f'Combo {combo_name}: Expected {expected}, got {F}')
+
     def _get_displacement(self, node:Node3D, lcomb='Combo 1'):
         return np.array([node.DX[lcomb], node.DY[lcomb], node.DZ[lcomb]])
 

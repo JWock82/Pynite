@@ -75,6 +75,10 @@ def _prepare_model(model: FEModel3D, n_modes: int = 0) -> None:
         for combo_name in model.load_combos.keys():
             phys_member.active[combo_name] = True
 
+    # Reset all penalty stiffnesses for RBE3 elements
+    for rbe3 in model.rbe3s.values():
+        rbe3.set_penalty_stiffness(None)
+
     # Assign an internal ID to all nodes and elements in the model. This number is different from the name used by the user to identify nodes and elements.
     _renumber(model)
 

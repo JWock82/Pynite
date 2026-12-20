@@ -56,24 +56,32 @@ class RBE3:
             raise ValueError(f'Independent nodes are colinear on RBE3: {", ".join((x.name for x in independent_nodes))}')
         
 
-    def set_penalty_stiffness(self, penalty_stiffness):
+    def set_penalty_stiffness(self, penalty_stiffness:float|None):
         """
-        Sets the penalty stiffness to the provided value. 
+        Sets the penalty stiffness to the provided value, or reset by passing None. 
+        This method does nothing if a penalty stiffness is already set. 
 
         :param penalty_stiffness: A penalty stiffness for this element. For the element to work as intended, 
                                   this stiffness must be higher than surrounding stiffnesses. 
                                   A suggested value is 1e5 times the highest pre-existing stiffness in the model.
                                   This value must be positive. 
-        :type penalty_stiffness: float 
+        :type penalty_stiffness: float|None
         """
-        self._stiffness = penalty_stiffness
+        # Set the stiffness only if the current stiffness or the input is None
+        if self._stiffness is None or penalty_stiffness is None:
+            self._stiffness = penalty_stiffness
 
     def K(self):
         """
         Returns a stiffness matrix for this element. 
 
-        The stiffness matrix enforces constraint equations using a penalty stiffness, which must be set beforehand by set_penalty_stiffness_if_undefined. 
+        The stiffness matrix enforces constraint equations using a penalty stiffness, 
+        which must be set beforehand by set_penalty_stiffness. 
         """
+
+        # Check penalty stiffness has been set
+        if self._stiffness is None:
+            raise ValueError('RBE3: Tried to build stiffness matrix without setting the penalty stiffness.')
 
         nnodes = len(self.independent_nodes)
 
@@ -146,7 +154,6 @@ class RBE3:
 
         # This penalty stiffness (k * C.T @ C) can be assembled like the stiffness for other elements
         K_el = self._stiffness * (coeffs.T @ coeffs)
-
 
         return K_el
 
