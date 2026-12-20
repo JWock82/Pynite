@@ -111,7 +111,7 @@ class RBE3:
 
         # If the reference node coincides with the independent node centroid and we are not coupling 
         # rotations, we are actually finished. Stiffness is k * C.T @ C 
-        if not self._do_couple_rotations and np.allclose(xyz_c, xyz_ref):
+        if not self._do_couple_rotations and np.allclose(xyz_c, xyz_ref, rtol=0):
             K_el = self._stiffness * (coeffs.T @ coeffs)
             return K_el
 
