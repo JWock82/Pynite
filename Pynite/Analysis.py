@@ -1,5 +1,5 @@
 from __future__ import annotations  # Allows more recent type hints features
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING
 from math import isclose
 
 import warnings
