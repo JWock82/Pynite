@@ -743,6 +743,148 @@ class Test_RBE3(unittest.TestCase):
         w_avg_disp = (n2_disp + 2 * n3_disp) / sum(weights)
         self.assertTrue(np.allclose(center_disp, w_avg_disp, atol=1e-6), f'Expected {w_avg_disp=}, got {ref_disp=}')
 
+    def test_rbe3_passive_rbe3_on_shared_nodes_does_not_change_distribution_sparse(self):
+        return self._test_rbe3_passive_rbe3_on_shared_nodes_does_not_change_distribution(True)
+
+    def test_rbe3_passive_rbe3_on_shared_nodes_does_not_change_distribution_dense(self):
+        return self._test_rbe3_passive_rbe3_on_shared_nodes_does_not_change_distribution(False)
+
+    def _test_rbe3_passive_rbe3_on_shared_nodes_does_not_change_distribution(self, sparse):
+        """
+        Same model as test_rbe3_distributes_equal_on_three_cantilevers_centered,
+        but with a second RBE3 on the same three cantilever tips with its own reference node 'mid2' at the same centroid.
+        Only 'mid' is loaded. An RBE3 adds no stiffness, so the unloaded second RBE3 must not change anything:
+        each tip still carries exactly P and the supports react exactly 3*P.
+        """
+        model = FEModel3D()
+
+        # Add nodes
+        model.add_node('N1', 0, 0, 0)
+        model.add_node('N2', 1, 0, 0)
+
+        model.add_node('N3', 3, 0, 0)
+        model.add_node('N4', 4, 0, 0)
+
+        model.add_node('N5', 2, -2, 0)
+        model.add_node('N6', 2, -1, 0)
+
+        model.add_node('mid', 2, -1/3, 0) # Midpoint of N2, N3, N6
+        model.add_node('mid2', 2, -1/3, 0) # Reference node of the passive RBE3, also at the midpoint
+
+        # Fixed at the ends
+        model.def_support('N1', *([True]*6))
+        model.def_support('N4', *([True]*6))
+        model.def_support('N5', *([True]*6))
+
+        # Define material and section
+        E = 2.0e9
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create members
+        model.add_member('M1', 'N1', 'N2', 'Steel', 'Sec')
+        model.add_member('M2', 'N4', 'N3', 'Steel', 'Sec')
+        model.add_member('M3', 'N5', 'N6', 'Steel', 'Sec')
+
+        # Create RBE3s. The second one is passive, nothing is attached to 'mid2'
+        model.add_rbe3('RBE3', 'mid', ['N2', 'N3', 'N6'])
+        model.add_rbe3('RBE3b', 'mid2', ['N2', 'N3', 'N6'])
+
+        # Add loads
+        P = -1000
+        model.add_node_load('mid', 'FZ', 3*P) # 3*P cause it'll split it in three and distribute 1*P to each node
+
+        model.analyze(sparse=sparse)
+
+        # Assert the reactions balance the applied load
+        reaction_fz = sum(node.RxnFZ['Combo 1'] for node in model.nodes.values())
+        self.assertAlmostEqual(1.0, -reaction_fz/(3*P), places=6) # compare 1.0 to a/b since "places" is a better measurement near 1.0
+
+        # Assert each cantilever carries exactly P
+        cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
+
+        for node_name in ['N2', 'N3', 'N6']:
+            tip_displacement = model.nodes[node_name].DZ['Combo 1']
+            self.assertAlmostEqual(1.0, tip_displacement/cantilever_displacement, places=6, msg=f'{node_name}')
+
+    def test_rbe3_chained_reference_node_as_independent_node_sparse(self):
+        return self._test_rbe3_chained_reference_node_as_independent_node(True)
+
+    def test_rbe3_chained_reference_node_as_independent_node_dense(self):
+        return self._test_rbe3_chained_reference_node_as_independent_node(False)
+
+    def _test_rbe3_chained_reference_node_as_independent_node(self, sparse):
+        """
+        Two copies 'a' and 'b' of the model in test_rbe3_distributes_equal_on_three_cantilevers_centered, 10 apart in X,
+        each with its own RBE3 to 'a_mid' / 'b_mid'.
+        A third RBE3 ties 'a_mid' and 'b_mid' (reference nodes of the first two) to 'top', midway between them.
+        A load of 6*P on 'top' splits 3*P / 3*P to the two copies, then P to each of the six cantilever tips.
+        """
+        model = FEModel3D()
+
+        # Define material and section
+        E = 2.0e9
+        model.add_material('Steel', E, 8e7, 0.3, 0.0)
+
+        # Define section
+        A = 0.1*0.1
+        I = 1/12 * 0.1 * 0.1**3
+        model.add_section('Sec', A, I, I, I)
+
+        # Create the two copies of the three cantilever model
+        for p, x0 in [('a_', 0), ('b_', 10)]:
+            # Add nodes
+            model.add_node(p + 'N1', x0 + 0, 0, 0)
+            model.add_node(p + 'N2', x0 + 1, 0, 0)
+
+            model.add_node(p + 'N3', x0 + 3, 0, 0)
+            model.add_node(p + 'N4', x0 + 4, 0, 0)
+
+            model.add_node(p + 'N5', x0 + 2, -2, 0)
+            model.add_node(p + 'N6', x0 + 2, -1, 0)
+
+            model.add_node(p + 'mid', x0 + 2, -1/3, 0) # Midpoint of N2, N3, N6
+
+            # Fixed at the ends
+            model.def_support(p + 'N1', *([True]*6))
+            model.def_support(p + 'N4', *([True]*6))
+            model.def_support(p + 'N5', *([True]*6))
+
+            # Create members
+            model.add_member(p + 'M1', p + 'N1', p + 'N2', 'Steel', 'Sec')
+            model.add_member(p + 'M2', p + 'N4', p + 'N3', 'Steel', 'Sec')
+            model.add_member(p + 'M3', p + 'N5', p + 'N6', 'Steel', 'Sec')
+
+            # Create RBE3
+            model.add_rbe3(p + 'RBE3', p + 'mid', [p + 'N2', p + 'N3', p + 'N6'])
+
+        # Chain RBE3: two colinear independent nodes, so don't couple rotations and hold the rotations
+        # at 'top', like test_rbe3_distributes_equal_on_two_cantilevers_rot_false does
+        model.add_node('top', 7, -1/3, 0) # Midpoint of a_mid and b_mid
+        model.def_support('top', False, False, False, True, True, True)
+        model.add_rbe3('chain', 'top', ['a_mid', 'b_mid'], False)
+
+        # Add loads
+        P = -1000
+        model.add_node_load('top', 'FZ', 6*P) # 6*P cause it'll split in two and then three and distribute 1*P to each node
+
+        model.analyze(sparse=sparse)
+
+        # Assert the reactions balance the applied load
+        reaction_fz = sum(node.RxnFZ['Combo 1'] for node in model.nodes.values())
+        self.assertAlmostEqual(1.0, -reaction_fz/(6*P), places=6) # compare 1.0 to a/b since "places" is a better measurement near 1.0
+
+        # Assert each cantilever carries exactly P
+        cantilever_displacement =  P / (3 * E * I) # Cantilever displacement: P*L³ / (3*E*I) and L=1
+
+        for node_name in ['a_N2', 'a_N3', 'a_N6', 'b_N2', 'b_N3', 'b_N6']:
+            tip_displacement = model.nodes[node_name].DZ['Combo 1']
+            self.assertAlmostEqual(1.0, tip_displacement/cantilever_displacement, places=6, msg=f'{node_name}')
+
     def _get_displacement(self, node:Node3D, lcomb='Combo 1'):
         return np.array([node.DX[lcomb], node.DY[lcomb], node.DZ[lcomb]])
 
