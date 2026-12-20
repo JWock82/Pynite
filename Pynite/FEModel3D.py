@@ -1859,7 +1859,7 @@ class FEModel3D:
                 # In this case, fall back to a model derived stiffness. 
                 base_stiffness = stiffness_diagonal.max()
 
-            # Scale nase stiffness by big factor and set as penalty stiffness
+            # Scale base stiffness by big factor and set as penalty stiffness
             rbe3.set_penalty_stiffness(RBE3_PENALTY_STIFFNESS_RATIO * base_stiffness)
 
             # Now get stiffness matrix

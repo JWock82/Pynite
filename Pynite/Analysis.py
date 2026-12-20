@@ -1786,15 +1786,16 @@ def _renumber(model: FEModel3D) -> None:
 
 def _extract_stiffness_diagonal(stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]]) -> NDArray[float64]:
     """
-    Extract diagonal entries of a global stiffness matrix for the dofs of the nodes given. 
+    Extract diagonal entries of a global stiffness matrix
 
     stiffness is either a single numpy array (dense) or the lists 
     (row_parts, col_parts, data_parts) used in FEModel3D.Ke()
 
-    Returns an numpy array with the diagonal entries corresponding to the dofs of the given nodes. 
+    Returns an numpy array with the diagonal entries of the global stiffness matrix
     """
     if isinstance(stiffness, ndarray):
         # Stiffness is a dense matrix, simply extract the diagonal
+        # Must be a copy since view will change under the caller while assembling stiffness
         return copy(diag(stiffness))
     elif isinstance(stiffness, tuple) and len(stiffness) == 3:
         # Stiffness is (rows, cols, data) for scipy coo_matrix
