@@ -40,7 +40,7 @@ class RBE3:
             self.weights = self.weights / sum(self.weights)
 
         self._do_couple_rotations = do_couple_rotations # If true, rotation of the reference node is coupled to displacements of the independent nodes. Otherwise, reference node acts as a moment hinge.
-        self._stiffness:float = 0.0
+        self._stiffness:float = None
 
         # Validate
         xyzs = np.stack([[node.X, node.Y, node.Z] for node in self.independent_nodes], axis=0)
