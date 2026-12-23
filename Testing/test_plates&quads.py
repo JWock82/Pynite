@@ -6,6 +6,7 @@ Copyright (c) 2020 D. Craig Brinck, SE; tamalone1
 
 from Pynite import FEModel3D
 import math
+import numpy as np
 
 def test_plate_displacement():
     """
@@ -203,6 +204,81 @@ def test_circular_hopper():
     # rndr.color_map = 'Sy'
     # rndr.render_loads = False
     # rndr.render_model()
+
+def _rigid_body_forces(element_type):
+    """
+    Returns the largest nodal force or moment produced in a single plate or quad element by each
+    of the six rigid body motions, relative to the scale of the element's stiffness matrix. The
+    element lies in a plane that is skewed to all three global axes so that its drilling degree of
+    freedom does not line up with any global rotation.
+    """
+
+    # Orthonormal in-plane directions, skewed to all three global axes
+    e1 = np.array([2, 1, 2])/3
+    e2 = np.array([-1, 2, 0])/5**0.5
+
+    # Corner coordinates in the element's plane. The plate must be rectangular; the quad is skewed.
+    if element_type == 'Plate':
+        corners = [(0, 0), (10, 0), (10, 8), (0, 8)]
+    else:
+        corners = [(0, 0), (10, 1), (9, 8), (-1, 7)]
+
+    model = FEModel3D()
+    model.add_material('Concrete', 4000, 1600, 0.2, 0.15)
+    for name, (a, b) in zip(['N1', 'N2', 'N3', 'N4'], corners):
+        X, Y, Z = a*e1 + b*e2
+        model.add_node(name, X, Y, Z)
+
+    if element_type == 'Plate':
+        model.add_plate('E1', 'N1', 'N2', 'N3', 'N4', 0.5, 'Concrete')
+        element = model.plates['E1']
+    else:
+        model.add_quad('E1', 'N1', 'N2', 'N3', 'N4', 0.5, 'Concrete')
+        element = model.quads['E1']
+
+    # Global stiffness matrix
+    K = element.Ke()
+
+    ratios = []
+
+    # Rigid body translations in X, Y and Z
+    for i in range(3):
+        D = np.zeros(24)
+        D[i::6] = 1e-3
+        F = K @ D
+        ratios.append(np.max(np.abs(F))/(np.max(np.abs(K))*np.max(np.abs(D))))
+
+    # Rigid body rotations about X, Y and Z (through the global origin)
+    for i in range(3):
+        theta = np.zeros(3)
+        theta[i] = 1e-3
+        D = np.zeros(24)
+        for n, node in enumerate([element.i_node, element.j_node, element.m_node, element.n_node]):
+            r = np.array([node.X, node.Y, node.Z])
+            D[6*n:6*n + 3] = np.cross(theta, r)  # Translations
+            D[6*n + 3:6*n + 6] = theta           # Rotations
+        F = K @ D
+        ratios.append(np.max(np.abs(F))/(np.max(np.abs(K))*np.max(np.abs(D))))
+
+    return ratios
+
+
+def test_plate_rigid_body_motion():
+    """
+    A plate moved as a rigid body must not develop any nodal forces or moments. A drilling spring
+    that resists rigid body rotation would leave the element out of equilibrium (Issue #102).
+    """
+    for ratio in _rigid_body_forces('Plate'):
+        assert ratio < 1e-10
+
+
+def test_quad_rigid_body_motion():
+    """
+    A quad moved as a rigid body must not develop any nodal forces or moments. A drilling spring
+    that resists rigid body rotation would leave the element out of equilibrium (Issue #102).
+    """
+    for ratio in _rigid_body_forces('Quad'):
+        assert ratio < 1e-10
 
 if __name__ == '__main__':
     test_hydrostatic_quad()
