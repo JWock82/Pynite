@@ -76,6 +76,7 @@ Here's a list of projects that use Pynite:
 # What's New?
 3.3.1
 * `analyze_linear()` with the sparse solver now factorizes the stiffness matrix once and reuses it for every load combination, instead of refactorizing it for each one. Models with many load combinations solve noticeably faster. Results are unchanged, and unstable models are still reported.
+* Fixed the drilling (in-plane rotation) stiffness of plate and quad elements. The weak spring that stabilizes the drilling degree of freedom resisted rigid body rotation, so models with beams connected to plates or quads could show small moment imbalances in the statics check (Issue #102). The spring now acts on the difference between a node's drilling rotation and the element's in-plane rotation. Statics checks now balance, and results for most models change by much less than 0.1%.
 * Faster quad analysis: quads with no pressure in a load combination skip the fixed-end reaction calculation, and quad coordinate transformations use transposes instead of matrix inversions.
 * The PyVista renderer's `screenshot()` now returns an image for display in Jupyter when `filepath='console'` (or a `BytesIO` with `'BytesIO'`), matching the VTK renderer, instead of writing a file with that name.
 
