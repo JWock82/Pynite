@@ -1296,6 +1296,44 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
     return convergence
 
 
+def _support_spring_active(spring: list, displacement: float) -> bool:
+    """Returns whether a nodal support spring resists a given displacement.
+
+    A nodal support spring is stored as ``[stiffness, direction, active]``.
+    The ``active`` entry is a single flag that ``_check_TC_convergence``
+    overwrites for each load combination as it is solved, so by the time
+    ``_calc_reactions`` runs (once, after every combination) it only holds
+    the state of the last combination solved. Reading it there would apply
+    that one state to every combination, which is the bug reported in
+    issue #380. The active state for a combination is therefore derived
+    here from the spring direction and that combination's own displacement.
+
+    A direction of ``'-'`` resists negative displacement only, ``'+'``
+    resists positive displacement only, and ``None`` resists both. At zero
+    displacement the reaction ``-k*displacement`` is zero either way, so
+    counting the spring as active there changes nothing.
+
+    Note on ``spring_tolerance``: convergence checking activates a one-way
+    spring only once displacement reaches the tolerance in the allowed
+    direction, while this derivation uses a zero threshold. With the
+    default tolerance of 0 the two agree exactly. With a nonzero tolerance,
+    a displacement inside the tolerance band on the allowed side would add
+    a reaction smaller than ``stiffness*spring_tolerance`` here even though
+    the spring stiffness was inactive in the final solve.
+    """
+
+    # A '-' spring only resists movement in the negative direction
+    if spring[1] == '-':
+        return displacement <= 0
+
+    # A '+' spring only resists movement in the positive direction
+    if spring[1] == '+':
+        return displacement >= 0
+
+    # No direction was specified, so the spring resists both directions
+    return True
+
+
 def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] | None = None) -> None:
     """
     Calculates reactions internally once the model is solved.
@@ -1526,28 +1564,33 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
                             elif load[0] == 'MZ' and node.support_RZ:
                                 node.RxnMZ[combo.name] -= load[1]*factor
 
-            # Calculate any reactions due to active spring supports at the node
-            if node.spring_DX[0] is not None and node.spring_DX[2] == True:
+            # Calculate any reactions due to active spring supports at the node.
+            # Whether a one-way spring is active is derived from this
+            # combination's displacement (see `_support_spring_active`), not
+            # from the stored active flag, which only holds the state of the
+            # last combination solved. Each reaction is the spring stiffness
+            # times this combination's displacement, acting against it.
+            if node.spring_DX[0] is not None and _support_spring_active(node.spring_DX, node.DX[combo.name]):
                 k = float(node.spring_DX[0])
                 DX = node.DX[combo.name]
                 node.RxnFX[combo.name] -= k*DX
-            if node.spring_DY[0] is not None and node.spring_DY[2] == True:
+            if node.spring_DY[0] is not None and _support_spring_active(node.spring_DY, node.DY[combo.name]):
                 k = float(node.spring_DY[0])
                 DY = node.DY[combo.name]
                 node.RxnFY[combo.name] -= k*DY
-            if node.spring_DZ[0] is not None and node.spring_DZ[2] == True:
+            if node.spring_DZ[0] is not None and _support_spring_active(node.spring_DZ, node.DZ[combo.name]):
                 k = float(node.spring_DZ[0])
                 DZ = node.DZ[combo.name]
                 node.RxnFZ[combo.name] -= k*DZ
-            if node.spring_RX[0] is not None and node.spring_RX[2] == True:
+            if node.spring_RX[0] is not None and _support_spring_active(node.spring_RX, node.RX[combo.name]):
                 k = float(node.spring_RX[0])
                 RX = node.RX[combo.name]
                 node.RxnMX[combo.name] -= k*RX
-            if node.spring_RY[0] is not None and node.spring_RY[2] == True:
+            if node.spring_RY[0] is not None and _support_spring_active(node.spring_RY, node.RY[combo.name]):
                 k = float(node.spring_RY[0])
                 RY = node.RY[combo.name]
                 node.RxnMY[combo.name] -= k*RY
-            if node.spring_RZ[0] is not None and node.spring_RZ[2] == True:
+            if node.spring_RZ[0] is not None and _support_spring_active(node.spring_RZ, node.RZ[combo.name]):
                 k = float(node.spring_RZ[0])
                 RZ = node.RZ[combo.name]
                 node.RxnMZ[combo.name] -= k*RZ
