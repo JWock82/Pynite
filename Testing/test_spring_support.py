@@ -71,3 +71,54 @@ class Test_Spring_Supports(unittest.TestCase):
         # Check that results are within 5% of the expected answer
         self.assertLess(boef.nodes['N9'].DY['Combo 1']/(-0.238) - 1, 0.05, 'Failed beam on elastic foundation test.')
         self.assertLess(-boef.members['M8'].min_moment('Mz')/547 - 1, 0.05, 'Failed beam on elastic foundation test.')
+
+    def test_one_way_support_spring_reactions_per_combo(self):
+        '''Regression test for issue #380.
+
+        A beam over two spans rests on a middle spring support that only
+        resists downward movement. A downward load engages the spring and
+        an upward load lifts off it. Each load combination must give the
+        same reactions whether it is solved alone, first, or last, and
+        the reactions in each combination must balance the applied load.
+        '''
+
+        # Build the same model with the given load combinations, in order
+        def build(combos):
+            model = FEModel3D()
+            model.add_material('Steel', 200e6, 77e6, 0.3, 0)
+            model.add_section('Section', 0.01, 1e-4, 1e-4, 1e-4)
+            for i, x in enumerate((0, 4, 8)):
+                model.add_node(f'N{i}', x, 0, 0)
+            model.add_member('M', 'N0', 'N2', 'Steel', 'Section')
+            model.def_support('N0', True, True, True, True, False, False)
+            model.def_support('N1', False, False, True, False, False, False)
+            # The middle spring resists downward movement only
+            model.def_support_spring('N1', 'DY', 1000, '-')
+            model.def_support('N2', False, True, True, False, False, False)
+            model.add_node_load('N1', 'FY', -10, 'down')
+            model.add_node_load('N1', 'FY', 10, 'up')
+            for combo in combos:
+                model.add_load_combo(combo, {combo: 1.0})
+            model.analyze()
+            return model
+
+        # Vertical reactions at the three supports for one combination
+        def reactions(model, combo):
+            return [float(model.nodes[name].RxnFY[combo]) for name in ('N0', 'N1', 'N2')]
+
+        # Solve each combination on its own as the reference result
+        alone = {combo: reactions(build([combo]), combo) for combo in ('down', 'up')}
+
+        # The spring carries load downward and lifts off upward
+        self.assertGreater(alone['down'][1], 0)
+        self.assertEqual(alone['up'][1], 0.0)
+
+        # Solving both combinations, in either order, must not change
+        # either combination's reactions, and each must be in equilibrium
+        for order in (['down', 'up'], ['up', 'down']):
+            model = build(order)
+            for combo in order:
+                result = reactions(model, combo)
+                for actual, expected in zip(result, alone[combo]):
+                    self.assertAlmostEqual(actual, expected, places=9)
+                self.assertAlmostEqual(sum(result), 10 if combo == 'down' else -10, places=9)
