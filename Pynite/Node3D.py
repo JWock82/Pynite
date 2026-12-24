@@ -57,12 +57,12 @@ class Node3D:
         self.support_RZ: bool = False
 
         # Inititialize all support springs
-        self.spring_DX: list[float | str | bool | None] = [None, None, None]  # [stiffness, direction, active]
-        self.spring_DY: list[float | str | bool | None] = [None, None, None]
-        self.spring_DZ: list[float | str | bool | None] = [None, None, None]
-        self.spring_RX: list[float | str | bool | None] = [None, None, None]
-        self.spring_RY: list[float | str | bool | None] = [None, None, None]
-        self.spring_RZ: list[float | str | bool | None] = [None, None, None]
+        self.spring_DX: list[float | str | dict[str, bool] | None] = [None, None, None]  # [stiffness, direction, active], where `active` is a dictionary by load combination name
+        self.spring_DY: list[float | str | dict[str, bool] | None] = [None, None, None]
+        self.spring_DZ: list[float | str | dict[str, bool] | None] = [None, None, None]
+        self.spring_RX: list[float | str | dict[str, bool] | None] = [None, None, None]
+        self.spring_RY: list[float | str | dict[str, bool] | None] = [None, None, None]
+        self.spring_RZ: list[float | str | dict[str, bool] | None] = [None, None, None]
 
         # Initialize all enforced displacements to `None`
         self.EnforcedDX: float | None = None

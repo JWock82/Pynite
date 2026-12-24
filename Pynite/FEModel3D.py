@@ -1198,17 +1198,17 @@ class FEModel3D:
             if direction in ('+', '-', None):
                 try:
                     if dof == 'DX':
-                        self.nodes[node_name].spring_DX = [stiffness, direction, True]
+                        self.nodes[node_name].spring_DX = [stiffness, direction, {}]
                     elif dof == 'DY':
-                        self.nodes[node_name].spring_DY = [stiffness, direction, True]
+                        self.nodes[node_name].spring_DY = [stiffness, direction, {}]
                     elif dof == 'DZ':
-                        self.nodes[node_name].spring_DZ = [stiffness, direction, True]
+                        self.nodes[node_name].spring_DZ = [stiffness, direction, {}]
                     elif dof == 'RX':
-                        self.nodes[node_name].spring_RX = [stiffness, direction, True]
+                        self.nodes[node_name].spring_RX = [stiffness, direction, {}]
                     elif dof == 'RY':
-                        self.nodes[node_name].spring_RY = [stiffness, direction, True]
+                        self.nodes[node_name].spring_RY = [stiffness, direction, {}]
                     elif dof == 'RZ':
-                        self.nodes[node_name].spring_RZ = [stiffness, direction, True]
+                        self.nodes[node_name].spring_RZ = [stiffness, direction, {}]
                 except KeyError:
                     raise NameError(f"Node '{node_name}' does not exist in the model")
             else:
@@ -1607,7 +1607,7 @@ class FEModel3D:
             if node.spring_DX[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_DX[2] == True:
+                if node.spring_DX[2][combo_name] == True:
                     m, n = node.ID*6, node.ID*6
                     # Cache the spring stiffness value once for reuse below.
                     val = float(node.spring_DX[0])
@@ -1624,7 +1624,7 @@ class FEModel3D:
             if node.spring_DY[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_DY[2] == True:
+                if node.spring_DY[2][combo_name] == True:
                     m, n = node.ID*6 + 1, node.ID*6 + 1
                     # Capture the Y-direction spring stiffness once per DOF.
                     val = float(node.spring_DY[0])
@@ -1641,7 +1641,7 @@ class FEModel3D:
             if node.spring_DZ[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_DZ[2] == True:
+                if node.spring_DZ[2][combo_name] == True:
                     m, n = node.ID*6 + 2, node.ID*6 + 2
                     # Capture the Z-direction spring stiffness once per DOF.
                     val = float(node.spring_DZ[0])
@@ -1658,7 +1658,7 @@ class FEModel3D:
             if node.spring_RX[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_RX[2] == True:
+                if node.spring_RX[2][combo_name] == True:
                     m, n = node.ID*6 + 3, node.ID*6 + 3
                     # Capture the rotational X-direction spring stiffness.
                     val = float(node.spring_RX[0])
@@ -1675,7 +1675,7 @@ class FEModel3D:
             if node.spring_RY[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_RY[2] == True:
+                if node.spring_RY[2][combo_name] == True:
                     m, n = node.ID*6 + 4, node.ID*6 + 4
                     # Capture the rotational Y-direction spring stiffness.
                     val = float(node.spring_RY[0])
@@ -1692,7 +1692,7 @@ class FEModel3D:
             if node.spring_RZ[0] is not None:
 
                 # Check for an active spring support
-                if node.spring_RZ[2] == True:
+                if node.spring_RZ[2][combo_name] == True:
                     m, n = node.ID*6 + 5, node.ID*6 + 5
                     # Capture the rotational Z-direction spring stiffness.
                     val = float(node.spring_RZ[0])
