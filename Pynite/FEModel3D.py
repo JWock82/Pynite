@@ -16,6 +16,7 @@ from Pynite.PhysMember import PhysMember
 from Pynite.Spring3D import Spring3D
 from Pynite.Quad3D import Quad3D
 from Pynite.Plate3D import Plate3D
+from Pynite.RBE3 import RBE3, RBE3_PENALTY_STIFFNESS_RATIO
 from Pynite.LoadCombo import LoadCombo
 from Pynite.Mesh import Mesh, RectangleMesh, AnnulusMesh, FrustrumMesh, CylinderMesh
 from Pynite.ShearWall import ShearWall
@@ -23,6 +24,7 @@ from Pynite.MatFoundation import MatFoundation
 from Pynite import Analysis
 
 if TYPE_CHECKING:
+    from typing import Iterable
     from numpy import float64
     from numpy.typing import NDArray
 
@@ -50,6 +52,7 @@ class FEModel3D:
         self.plates: dict[str, Plate3D] = {}           # A dictionary of the model's rectangular plates
         self.meshes: dict[str, Mesh] = {}              # A dictionary of the model's meshes
         self.shear_walls: dict[str, ShearWall] = {}    # A dictionary of the model's shear walls
+        self.rbe3s : dict[str, RBE3] = {}              # A dictionary of the model's rbe3s
         self.mats: dict[str, MatFoundation] = {}       # A dictionary of the model's mat foundations
         self.load_combos: dict[str, LoadCombo] = {}    # A dictionary of the model's load combinations
         self._D: dict[str, NDArray[float64]] = {}      # A dictionary of the model's nodal displacements by load combination
@@ -614,6 +617,43 @@ class FEModel3D:
         # Return the quad name
         return name
 
+    def add_rbe3(self, name:str, reference_node:str, independent_nodes:Iterable[str], do_couple_rotations=True, weights:Iterable[float]|None = None):
+        """
+        Adds an RBE3 element to the model. This element makes the reference node displace and rotate 
+        as a weighted average of the independent nodes. Forces and moments applied to the reference node 
+        are automatically distributed to the independent nodes. 
+
+        There must be at least three independent nodes which must not be colinear*, as the group of 
+        independent nodes must have moments about all three axes. 
+
+        * The independent nodes may be colinear if the reference node coincides with the centroid of 
+        independent nodes and do_couple_rotations is False. 
+
+        :param name: A unique user-defined name for the RBE3. If None or "", a name will
+                     be automatically assigned.
+        :param reference_node: The name of the reference (dependent) node.
+        :param independent_nodes: An iterable of names of independent nodes
+        :param do_couple_rotations: If True, the rotations of the reference node will be coupled to the translations of the independent nodes. 
+                                    If False, they will not be. If False, the reference node will therefore act as a moment hinge. 
+        :param weights: Weights. Must be the same number as the number of independent nodes. Defaults to one over the number of independent nodes. 
+        """
+
+        if not name:
+            name = self.unique_name(self.rbe3s, 'RBE3_')
+        if name in self.rbe3s:
+            raise NameError(f"RBE3 name '{name}' already exists")
+
+        # Lookup node names and safely handle exceptions
+        try:
+            independent_nodes = [self.nodes[node_name] for node_name in independent_nodes]
+            reference_node = self.nodes[reference_node]
+        except KeyError as e:
+            raise NameError(f"Node '{e.args[0]}' does not exist in the model")
+
+        self.rbe3s[name] = RBE3(self, name, reference_node, independent_nodes, do_couple_rotations, weights)
+
+        return name
+
     def add_rectangle_mesh(self, name: str, mesh_size: float, width: float, height: float, thickness: float, material_name: str, kx_mod: float = 1.0, ky_mod: float = 1.0, origin: list | tuple = (0, 0, 0), plane: str = 'XY', x_control: list | None = None, y_control: list | None = None, start_node: str | None = None, start_element: str | None = None, element_type: str = 'Quad') -> str:
         """Adds a rectangular mesh of elements to the model.
 
@@ -960,7 +1000,7 @@ class FEModel3D:
 
         # Initialize a dictionary marking where each node is used
         node_lookup = {node_name: [] for node_name in self.nodes.keys()}
-        element_dicts = ('springs', 'members', 'plates', 'quads')
+        element_dicts = ('springs', 'members', 'plates', 'quads', 'rbe3s')
         node_types = ('i_node', 'j_node', 'm_node', 'n_node')
 
         # Step through each dictionary of elements in the model (springs, members, plates, quads)
@@ -980,6 +1020,16 @@ class FEModel3D:
                     if node is not None:
                         # Add the element to the list of elements attached to the node
                         node_lookup[node.name].append((element, node_type))
+
+                # If the node number is variable we may have a callable nodes() (RBE3 is like this)
+                if hasattr(element, 'nodes'):
+                    if callable(element.nodes):
+                        for i,node in enumerate(element.nodes()):
+                            node_lookup[node.name].append((element, i)) # Use the index for node_type in this case
+                    else:
+                        # element.nodes exists but is not callable. 
+                        # Could probably loop it directly but no such instances exist currently
+                        pass                
 
         # Make a list of the names of each node in the model
         node_names = list(self.nodes.keys())
@@ -1007,7 +1057,11 @@ class FEModel3D:
 
                 # Replace references to `node_2` in each element with references to `node_1`
                 for element, node_type in node_lookup[node_2_name]:
-                    setattr(element, node_type, self.nodes[node_1_name])
+                    if isinstance(node_type, str): # i_node, j_node, etc
+                        setattr(element, node_type, self.nodes[node_1_name])
+
+                    elif isinstance(node_type, int): # index. In this case the method set_node must exist
+                        element.set_node(self.nodes[node_1_name], node_type)
 
                 # Flag `node_2` as no longer used
                 node_lookup[node_2_name] = None
@@ -1077,6 +1131,7 @@ class FEModel3D:
         self.members = {name: member for name, member in self.members.items() if member.i_node.name != node_name and member.j_node.name != node_name}
         self.plates = {name: plate for name, plate in self.plates.items() if plate.i_node.name != node_name and plate.j_node.name != node_name and plate.m_node.name != node_name and plate.n_node.name != node_name}
         self.quads = {name: quad for name, quad in self.quads.items() if quad.i_node.name != node_name and quad.j_node.name != node_name and quad.m_node.name != node_name and quad.n_node.name != node_name}
+        self.rbe3s = {name: rbe3 for name, rbe3 in self.rbe3s.items() if not any((node.name == node_name for node in rbe3.nodes()))}
 
         # Flag the model as unsolved
         self.solution = None
@@ -1786,6 +1841,35 @@ class FEModel3D:
             else:
                 # Add the plate block directly to the dense matrix.
                 self._add_dense_block(Ke, dofs, plate_Ke)
+
+        # RBE3
+        #  RBE3 penalty stiffness is scaled according to the highest stiffness around the element.
+        #  Before adding any RBE3s, extract the current stiffness diagonal
+        stiffness_diagonal = Analysis._extract_stiffness_diagonal((row_parts, col_parts, data_parts) if sparse else Ke, 6 * len(self.nodes))
+
+        # Add stiffness terms for RBE3s
+        for rbe3 in self.rbe3s.values():
+            dofs = self._build_dof_vector(*rbe3.nodes())
+
+            # Base stiffness should be the max stiffness around the RBE3 
+            base_stiffness = stiffness_diagonal[dofs].max()
+
+            if base_stiffness == 0.0:
+                # This can happen if there are multiple RBE3s chained and some nodes are connected to only RBE3s.
+                # In this case, fall back to a model derived stiffness. 
+                base_stiffness = stiffness_diagonal.max()
+
+            # Scale base stiffness by big factor and set as penalty stiffness
+            rbe3.set_penalty_stiffness(RBE3_PENALTY_STIFFNESS_RATIO * base_stiffness)
+
+            # Now get stiffness matrix
+            rbe3_Ke = rbe3.K()
+
+            if sparse:
+                self._append_sparse_block(dofs, rbe3_Ke, row_parts, col_parts, data_parts)
+            else:
+                self._add_dense_block(Ke, dofs, rbe3_Ke)
+
 
         if sparse:
             # Concatenate the per-element contributions into the vectors scipy expects.
@@ -3189,9 +3273,10 @@ class FEModel3D:
             plates = [plate.name for plate in self.plates.values() if plate.i_node == node or plate.j_node == node or plate.m_node == node or plate.n_node == node]
             members = [member.name for member in self.members.values() if member.i_node == node or member.j_node == node]
             springs = [spring.name for spring in self.springs.values() if spring.i_node == node or spring.j_node == node]
+            rbe3s = [rbe3.name for rbe3 in self.rbe3s.values() if node in rbe3.nodes()]
 
             # Determine if the node is orphaned
-            if quads == [] and plates == [] and members == [] and springs == []:
+            if quads == [] and plates == [] and members == [] and springs == [] and rbe3s == []:
                 orphaned = True
 
             # Add the orphaned nodes to the list of orphaned nodes

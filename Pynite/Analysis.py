@@ -4,7 +4,7 @@ from math import isclose
 
 import warnings
 
-from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack
+from numpy import array, zeros, subtract, matmul, asarray, isfinite, vstack, ndarray, concatenate, bincount, diag, copy
 from numpy.linalg import solve, norm, LinAlgError
 
 from Pynite.LoadCombo import LoadCombo
@@ -80,6 +80,10 @@ def _prepare_model(model: FEModel3D, n_modes: int = 0) -> None:
     for phys_member in model.members.values():
         for combo_name in model.load_combos.keys():
             phys_member.active[combo_name] = True
+
+    # Reset all penalty stiffnesses for RBE3 elements
+    for rbe3 in model.rbe3s.values():
+        rbe3.set_penalty_stiffness(None)
 
     # Assign an internal ID to all nodes and elements in the model. This number is different from the name used by the user to identify nodes and elements.
     _renumber(model)
@@ -1512,6 +1516,20 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
                         if node.support_RY: node.RxnMY[combo.name] += quad_F[22, 0]
                         if node.support_RZ: node.RxnMZ[combo.name] += quad_F[23, 0]
 
+                # Sum the RBE3 forces at the node
+                for rbe3 in model.rbe3s.values():
+                    rbe_nodes = rbe3.nodes()
+                    if node in rbe_nodes:
+                        i_node = rbe_nodes.index(node)
+                        rbe_F = rbe3.F(combo.name)
+
+                        if node.support_DX: node.RxnFX[combo.name] += rbe_F[6*i_node + 0]
+                        if node.support_DY: node.RxnFY[combo.name] += rbe_F[6*i_node + 1]
+                        if node.support_DZ: node.RxnFZ[combo.name] += rbe_F[6*i_node + 2]
+                        if node.support_RX: node.RxnMX[combo.name] += rbe_F[6*i_node + 3]
+                        if node.support_RY: node.RxnMY[combo.name] += rbe_F[6*i_node + 4]
+                        if node.support_RZ: node.RxnMZ[combo.name] += rbe_F[6*i_node + 5]
+
                 # Sum the joint loads applied to the node
                 for load in node.NodeLoads:
 
@@ -1816,3 +1834,39 @@ def _renumber(model: FEModel3D) -> None:
     # Number each quadrilateral in the model
     for id, quad in enumerate(model.quads.values()):
         quad.ID = id
+
+def _extract_stiffness_diagonal(stiffness:NDArray[float64]|tuple[list[ndarray], list[ndarray], list[ndarray]], size:int) -> NDArray[float64]:
+    """
+    Extract diagonal entries of a global stiffness matrix
+
+    stiffness is either a single numpy array (dense) or the lists 
+    (row_parts, col_parts, data_parts) used in FEModel3D.Ke()
+
+    Returns an numpy array with the diagonal entries of the global stiffness matrix
+    """
+    if isinstance(stiffness, ndarray):
+        # Stiffness is a dense matrix, simply extract the diagonal
+        # Must be a copy since view will change under the caller while assembling stiffness
+        return copy(diag(stiffness))
+    elif isinstance(stiffness, tuple) and len(stiffness) == 3:
+        # Stiffness is (rows, cols, data) for scipy coo_matrix
+        rows, cols, data = stiffness
+
+        # We need to sum over datas where dofs are equal (i.e the diagonal) and are in dofs
+        rows = concatenate(rows)
+        cols = concatenate(cols)
+        data = concatenate(data)
+
+        mask = (rows == cols) # This will mask out diagonal entries
+        # Use bincount to assemble stiffness
+        # bincount sums weights per distinct dofs (first argument), so for example 
+        # bincount([0, 1, 1, 2], [100, 100, 100, 100]) == [100, 200, 100] just like stiffness assembly
+        diag_stiffness = bincount(rows[mask], data[mask], minlength=size)
+
+        return diag_stiffness
+    else:
+        raise TypeError(f'Stiffness was neither of type ndarray or 3-tuple')
+
+
+
+
