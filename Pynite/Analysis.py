@@ -70,6 +70,12 @@ def _prepare_model(model: FEModel3D, n_modes: int = 0) -> None:
         for combo_name in model.load_combos.keys():
             spring.active[combo_name] = True
 
+    # Activate all support springs for all load combinations
+    for node in model.nodes.values():
+        for spring in (node.spring_DX, node.spring_DY, node.spring_DZ, node.spring_RX, node.spring_RY, node.spring_RZ):
+            if spring[0] is not None:
+                spring[2] = {combo_name: True for combo_name in model.load_combos}
+
     # Activate all physical members for all load combinations
     for phys_member in model.members.values():
         for combo_name in model.load_combos.keys():
@@ -1194,8 +1200,8 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
                 ) or (spring[1] == "+" and displacement >= spring_tolerance)
 
                 # Check if there's a need to switch the active state of the spring
-                if spring[2] != should_be_active:
-                    spring[2] = should_be_active
+                if spring[2][combo_name] != should_be_active:
+                    spring[2][combo_name] = should_be_active
                     convergence = False
 
     # Check tension/compression-only springs
@@ -1527,27 +1533,27 @@ def _calc_reactions(model: FEModel3D, log: bool = False, combo_tags: list[str] |
                                 node.RxnMZ[combo.name] -= load[1]*factor
 
             # Calculate any reactions due to active spring supports at the node
-            if node.spring_DX[0] is not None and node.spring_DX[2] == True:
+            if node.spring_DX[0] is not None and node.spring_DX[2][combo.name] == True:
                 k = float(node.spring_DX[0])
                 DX = node.DX[combo.name]
                 node.RxnFX[combo.name] -= k*DX
-            if node.spring_DY[0] is not None and node.spring_DY[2] == True:
+            if node.spring_DY[0] is not None and node.spring_DY[2][combo.name] == True:
                 k = float(node.spring_DY[0])
                 DY = node.DY[combo.name]
                 node.RxnFY[combo.name] -= k*DY
-            if node.spring_DZ[0] is not None and node.spring_DZ[2] == True:
+            if node.spring_DZ[0] is not None and node.spring_DZ[2][combo.name] == True:
                 k = float(node.spring_DZ[0])
                 DZ = node.DZ[combo.name]
                 node.RxnFZ[combo.name] -= k*DZ
-            if node.spring_RX[0] is not None and node.spring_RX[2] == True:
+            if node.spring_RX[0] is not None and node.spring_RX[2][combo.name] == True:
                 k = float(node.spring_RX[0])
                 RX = node.RX[combo.name]
                 node.RxnMX[combo.name] -= k*RX
-            if node.spring_RY[0] is not None and node.spring_RY[2] == True:
+            if node.spring_RY[0] is not None and node.spring_RY[2][combo.name] == True:
                 k = float(node.spring_RY[0])
                 RY = node.RY[combo.name]
                 node.RxnMY[combo.name] -= k*RY
-            if node.spring_RZ[0] is not None and node.spring_RZ[2] == True:
+            if node.spring_RZ[0] is not None and node.spring_RZ[2][combo.name] == True:
                 k = float(node.spring_RZ[0])
                 RZ = node.RZ[combo.name]
                 node.RxnMZ[combo.name] -= k*RZ
