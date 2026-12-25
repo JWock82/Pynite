@@ -1028,6 +1028,14 @@ class FEModel3D:
                     if value != [None, None, None]:
                         setattr(self.nodes[node_1_name], dof, value)
 
+                # Merge any enforced displacements (e.g. support settlements). They are stored on
+                # the node, so they would be lost when `node_2` is removed below.
+                enforced = ('EnforcedDX', 'EnforcedDY', 'EnforcedDZ', 'EnforcedRX', 'EnforcedRY', 'EnforcedRZ')
+                for dof in enforced:
+                    value = getattr(self.nodes[node_2_name], dof)  # `None` means not enforced
+                    if value is not None:  # Zero is a valid enforced displacement
+                        setattr(self.nodes[node_1_name], dof, value)  # Same rule as for springs
+
                 # Fix the mesh labels
                 for mesh in self.meshes.values():
 
