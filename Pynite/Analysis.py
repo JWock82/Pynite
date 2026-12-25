@@ -26,6 +26,11 @@ def _prepare_model(model: FEModel3D, n_modes: int = 0) -> None:
     :type n_modes: int
     """
 
+    # Clear the previous solution type. Member methods change their behavior based on it (for
+    # example, a 'Pushover' solution reads member forces from the pushover's step-by-step
+    # history). A new analysis starts with no solution until its solver sets one.
+    model.solution = None
+
     # Reset any nodal displacements
     model._D = {}
     for node in model.nodes.values():
@@ -671,7 +676,7 @@ def _check_pushover_stiffness(model: FEModel3D, combo_name: str, Delta_P: NDArra
             stiffness_ratio=ratio)
 
 
-def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], Delta_FER2: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0) -> float:
+def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0) -> float:
     """Apply one trial pushover increment and retry it until the step is valid.
 
     This follows the plastic hinge method of Chapters 10 and 12 of `Matrix Structural Analysis,
@@ -694,7 +699,6 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
     :param step_num: The current pushover step number.
     :param Delta_P1: Partitioned unknown-DOF nodal force increment.
     :param Delta_FER1: Partitioned unknown-DOF fixed-end reaction increment.
-    :param Delta_FER2: Partitioned known-DOF fixed-end reaction increment.
     :param D1_indices: Global indices of the unknown degrees of freedom.
     :param D2_indices: Global indices of the known degrees of freedom.
     :param D2: Known/enforced displacement vector. Enforced displacements are applied in full by
@@ -710,7 +714,7 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
                           along the pushover load pattern falls below this fraction of its
                           initial value.
     :param push_scale: The fraction of one full pushover increment (one application of
-                       `push_combo`) that `Delta_P1`, `Delta_FER1` and `Delta_FER2` represent.
+                       `push_combo`) that `Delta_P1` and `Delta_FER1` represent.
                        Used to scale each member's own fixed end reactions.
     :return: Fraction of the requested increment accepted after cutbacks.
     :raises PushoverLimitReached: If the structure can resist no further load.
@@ -783,7 +787,15 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
             if not isfinite(Delta_D1).all():
                 raise PushoverLimitReached('unstable', 'the stiffness matrix became singular')
 
-        # Stop if the structure has no stiffness left to resist the pushover load
+        # Stop if the structure has no stiffness left to resist the pushover load.
+        #
+        # This check must come before the trial checks below, not after them. Past a stability
+        # limit point, the solved displacement increment runs backward, which makes `lambda`
+        # negative at the existing hinges. The unloading check would then flag those hinges as
+        # elastic and re-solve with the structure stiffer, so the analysis would keep carrying
+        # load past its true limit. Checking here catches the loss of stiffness first. Moving this
+        # check to after the trial is validated lets every second-order example in
+        # `Testing/test_pushover.py` run to the full load instead of stopping at its limit point.
         _check_pushover_stiffness(model, combo_name, Delta_P, Delta_D1, P_Delta, mechanism_tol)
 
         # Tentatively add the displacement increment to the model's displacements, so the checks

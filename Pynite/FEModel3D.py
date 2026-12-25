@@ -2839,8 +2839,8 @@ class FEModel3D:
 
         # Get the partitioned global fixed end reaction and nodal force vectors for one pushover
         # increment. The pushover combo factor already defines the increment size.
-        FER1_push, FER2_push = Analysis._partition(self, self.FER(push_combo), D1_indices, D2_indices)
-        P1_push, P2_push = Analysis._partition(self, self.P(push_combo), D1_indices, D2_indices)
+        FER1_push = Analysis._partition(self, self.FER(push_combo), D1_indices, D2_indices)[0]
+        P1_push = Analysis._partition(self, self.P(push_combo), D1_indices, D2_indices)[0]
 
         # A second-order pushover moves the nodes as the structure deforms (see
         # `Analysis._update_pushover_geometry`). Save the user's node coordinates so every load
@@ -3015,7 +3015,7 @@ class FEModel3D:
                             # Run the next pushover load step on the part of the increment not yet applied
                             # Note: The validity of the pushover step is checked and handled within the _pushover_step method
                             remaining = 1 - cumulative_fraction
-                            accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, remaining*FER2_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
+                            accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
 
                             # Determine how much of the load step has been applied so far
                             cumulative_fraction += remaining*accepted_fraction

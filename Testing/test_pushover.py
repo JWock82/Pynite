@@ -466,6 +466,24 @@ def test_elastic_P_Delta_pushover_matches_P_Delta_analysis():
     assert isclose(pushover.nodes['B'].DX['Primary'], static.nodes['B'].DX['Combo 1'], rel_tol=0.001)
 
 
+def test_model_can_be_reanalyzed_after_pushover():
+    """A pushover leaves the model flagged with a 'Pushover' solution. Later analyses of the same
+    model must not read the pushover's member force history: a P-Delta analysis, and a second
+    P-Delta pushover, should both run, and the second pushover should repeat the first."""
+
+    model, first = _beam_column(SteelSection, P_Delta=True)
+    first = dict(first)
+
+    model.analyze_PDelta(check_stability=False)
+    assert model.solution == 'P-Delta'
+
+    model.analyze_pushover(push_combo='Pushover', P_Delta=True, check_stability=False, log=False)
+    second = model.pushover_results('Primary')
+
+    assert second['status'] == first['status']
+    assert isclose(second['load_factor'], first['load_factor'], rel_tol=1e-9)
+
+
 def test_load_step_ratio_detects_yield_overshoot():
     """A step that starts below yield but crosses the surface should cut back before it is accepted."""
 
