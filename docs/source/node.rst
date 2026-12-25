@@ -47,19 +47,33 @@ If supports have already been defined for a node they will be overwritten when `
 Adding Nodal Spring Supports
 ============================
 
-Nodal spring supports can be defined using the ``def_support_spring`` method. Nodal spring supports can be tension-only, compression-only, or two-way. Compression-only springs can be very useful for modeling foundation problems. When using a tension-only or compression-only spring the solution is iterative, so be sure not to use the ``FEModel3D.analyze_linear()`` solver.
+Nodal spring supports connect a node to the ground. They can be defined using the ``def_support_spring`` method. To connect two nodes to each other with a spring, see :doc:`spring` instead.
 
-You'll need to specify which node to apply the spring to, which degree of freedome to apply it to (``'DX'``, ``'DY'``, ``'DZ'``, ``'RX'``, ``'RY'``, or ``'RZ'``), the stiffness value, and a direction (``'-'`` = tension-only, ``'+'`` = compression-only, ``None`` = two-way).
+You'll need to specify which node to apply the spring to, which global degree of freedom to apply it to (``'DX'``, ``'DY'``, ``'DZ'``, ``'RX'``, ``'RY'``, or ``'RZ'``), the stiffness value, and a direction. Stiffness is force per unit displacement for translations, and moment per radian for rotations.
 
-Note that support springs are defined individually for each degree of freedom instead of for all degrees of freedom at the same time. Unlike with regular supports, defining subsequent support springs for the same node will not override prior assignments unless the assignment is to the same degree of freedom.
+The direction is the direction of *movement* the spring resists, in global coordinates:
+
+- ``'+'``: resists positive displacement (or rotation) only
+- ``'-'``: resists negative displacement (or rotation) only
+- ``None``: resists movement both ways (the default)
+
+For example, soil under a footing pushes back when the footing moves down, but lets go when it lifts. If global Y is up, that is a ``'DY'`` spring with ``direction='-'``. Using ``'+'`` would do the opposite: hold the footing down, and give it no bearing support.
 
 .. code-block:: python
 
-    # Add a compression only spring to node `N1` with a stiffness of 5 in the Y-direction
-    my_model.def_support_spring('N1', dof='DY', stiffness=5, direction='+')
+    # Add a soil spring to node `N1`. It resists downward movement only, so the node is free to lift off.
+    my_model.def_support_spring('N1', dof='DY', stiffness=5, direction='-')
 
     # Add a rotational two-way spring to node `N1`
     my_model.def_support_spring('N1', dof='RX', stiffness=3, direction=None)
+
+Note that support springs are defined individually for each degree of freedom instead of for all degrees of freedom at the same time. Unlike with regular supports, defining subsequent support springs for the same node will not override prior assignments unless the assignment is to the same degree of freedom.
+
+Spring forces are included in the node's reactions (``RxnFX``, ``RxnMX``, etc.).
+
+One-way springs make the solution iterative. Each load combination is solved separately, and can have different springs active. Use ``FEModel3D.analyze()`` or ``FEModel3D.analyze_PDelta()``. ``FEModel3D.analyze_linear()`` and ``FEModel3D.analyze_modal()`` can't model one-way behavior, and raise a ``ValueError`` if the model has any one-way springs.
+
+Mat foundations (``FEModel3D.add_mat_foundation``) create one-way soil springs at their nodes automatically, so the same rule applies to them.
 
 Adding Nodal Loads
 ==================
@@ -113,7 +127,8 @@ Notes
 - Enforced displacements/rotations are inputs (`EnforcedDX/DY/DZ/RX/RY/RZ` on the node); the
   corresponding reaction response will appear in `RxnF*`/`RxnM*` after analysis.
 - Spring supports are defined per-DOF and stored as `spring_D* = [stiffness, direction, active]`
-  where `direction` is `'+'` (compression-only), `'-'` (tension-only), or `None` (two-way).
+  where `direction` is `'+'` (resists positive movement only), `'-'` (resists negative movement
+  only), or `None` (two-way), and `active` is a dictionary keyed by load combination name.
 
 Examples
 --------

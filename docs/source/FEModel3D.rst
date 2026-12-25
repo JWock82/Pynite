@@ -70,7 +70,7 @@ Building models
 - Plates/Quads:
   - ``add_plate(name, i_node, j_node, m_node, n_node, t, material_name, kx_mod=1.0, ky_mod=1.0)``
   - ``add_quad(name, i_node, j_node, m_node, n_node, t, material_name, kx_mod=1.0, ky_mod=1.0)``
-- Springs: ``add_spring(name, i_node, j_node, ks, tension_only=False, comp_only=False)``
+- Springs: ``add_spring(name, i_node, j_node, ks, tension_only=False, comp_only=False)``. See :doc:`spring`.
 
 Meshing helpers
 ---------------
@@ -85,7 +85,7 @@ Supports, releases, and imposed displacements
 ------------------------------------------------------------
 
 - Supports: ``def_support(node_name, support_DX=False, support_DY=False, support_DZ=False, support_RX=False, support_RY=False, support_RZ=False)``
-- Support springs: ``def_support_spring(node_name, dof, stiffness, direction=None)`` where ``dof`` ∈ {``DX``, ``DY``, ``DZ``, ``RX``, ``RY``, ``RZ``} and ``direction`` ∈ {``+``, ``-``, ``None``}.
+- Support springs: ``def_support_spring(node_name, dof, stiffness, direction=None)`` where ``dof`` ∈ {``DX``, ``DY``, ``DZ``, ``RX``, ``RY``, ``RZ``} and ``direction`` ∈ {``'+'``, ``'-'``, ``None``}. The direction is the global direction of movement the spring resists: ``'+'`` positive only, ``'-'`` negative only, ``None`` both. See :doc:`node`.
 - Member end releases: ``def_releases(member_name, Dxi=False, Dyi=False, Dzi=False, Rxi=False, Ryi=False, Rzi=False, Dxj=False, Dyj=False, Dzj=False, Rxj=False, Ryj=False, Rzj=False)``
 - Enforced nodal displacements/rotations: ``def_node_disp(node_name, direction, magnitude)``
 
