@@ -2278,6 +2278,7 @@ class FEModel3D:
         :type check_statics: bool, optional
         :param sparse: Indicates whether the sparse matrix solver should be used. A matrix can be considered sparse or dense depening on how many zero terms there are. Structural stiffness matrices often contain many zero terms. The sparse solver can offer faster solutions for such matrices. Using the sparse solver on dense matrices may lead to slower solution times. Be sure ``scipy`` is installed to use the sparse solver. Default is True.
         :type sparse: bool, optional
+        :raises ValueError: Occurs when the model has tension-only or compression-only members or springs, one-way support springs, or mat foundations.
         :raises Exception: Occurs when a singular stiffness matrix is found. This indicates an unstable structure has been modeled.
         """
 
@@ -2285,6 +2286,14 @@ class FEModel3D:
             print('+-------------------+')
             print('| Analyzing: Linear |')
             print('+-------------------+')
+
+        # One-way behavior is nonlinear, so it can't be captured by a linear analysis. Mat foundations
+        # are included because they use one-way soil springs.
+        if (any(member.tension_only or member.comp_only for member in self.members.values())
+                or any(spring.tension_only or spring.comp_only for spring in self.springs.values())
+                or any(getattr(node, f'spring_{dof}')[1] is not None for node in self.nodes.values() for dof in ('DX', 'DY', 'DZ', 'RX', 'RY', 'RZ'))
+                or self.mats):
+            raise ValueError('`analyze_linear` cannot be used on models with tension-only or compression-only members or springs, one-way support springs, or mat foundations. Use `analyze` or `analyze_PDelta` instead.')
 
         # Prepare the model for analysis
         Analysis._prepare_model(self)
@@ -2515,6 +2524,7 @@ class FEModel3D:
         :type check_stability: bool, optional
         :return: A list containing frequencies (Hz)
         :rtype: List
+        :raises ValueError: Occurs when the model has tension-only or compression-only members or springs, one-way support springs, or mat foundations.
         :raises Exception: Occurs when a singular stiffness matrix is found.
         """
 
@@ -2522,6 +2532,14 @@ class FEModel3D:
             print('+------------------+')
             print('| Analyzing: Modal |')
             print('+------------------+')
+
+        # Natural frequencies and mode shapes only exist for a linear structure, so one-way behavior
+        # can't be captured. Mat foundations are included because they use one-way soil springs.
+        if (any(member.tension_only or member.comp_only for member in self.members.values())
+                or any(spring.tension_only or spring.comp_only for spring in self.springs.values())
+                or any(getattr(node, f'spring_{dof}')[1] is not None for node in self.nodes.values() for dof in ('DX', 'DY', 'DZ', 'RX', 'RY', 'RZ'))
+                or self.mats):
+            raise ValueError('`analyze_modal` cannot be used on models with tension-only or compression-only members or springs, one-way support springs, or mat foundations. Replace them with two-way elements that represent the stiffness you want in the modal analysis.')
 
         # Prepare the model for analysis (same as other analysis methods)
         # This will generate the default load case ('Case 1') and load combo ('Combo 1') if none are present.
