@@ -23,6 +23,8 @@ Linear Analysis
 
 Linear analysis can be performed by using the ``FEModel3D.analyze_linear()`` method. This method of analysis is very fast, but is limited to models without nonlinear features such as tension-only or compression-only elements and supports, or P-:math:`\Delta` effects. This method only needs to assemble the stiffness matrix once because it uses analytical superposition of forces to generate load combinations. Superposition requires a linear model.
 
+``analyze_linear()`` raises a ``ValueError`` if the model has tension-only or compression-only members or springs, one-way support springs, or mat foundations (which use one-way soil springs). Use ``analyze()`` or ``analyze_PDelta()`` for those models.
+
 P-:math:`\Delta` Analysis
 =========================
 

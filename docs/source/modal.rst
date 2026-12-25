@@ -50,6 +50,11 @@ Requirements and notes
 - Ensure materials have density (``rho``) and/or a suitable ``mass_combo_name`` with
   applied loads so that a nonzero mass matrix is assembled. An exception will be
   raised if no mass terms are found.
+- Modal analysis is linear, so it can't model one-way behavior. A ``ValueError`` is raised
+  if the model has tension-only or compression-only members or springs, one-way support
+  springs, or mat foundations. Replace them with two-way elements that represent the
+  stiffness you want. For example, tension-only X-bracing is often modeled with one two-way
+  brace per bay.
 
 Example
 -------
