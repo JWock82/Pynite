@@ -236,8 +236,8 @@ def test_PCA_7_rect():
     My_max_Tim = (1 - 1/(beta*H))*w*R*H*t/(12*(1 - nu**2))**0.5  # noqa: F841
     Qy_max_Tim = -(w*R*H*t)/(12*(1 - nu**2))**0.5*(2*beta - 1/H)  # noqa: F841
 
-    My_max = tank_model.meshes['MSH1'].max_moment('My')
-    My_min = tank_model.meshes['MSH1'].min_moment('My')
+    My_max = -tank_model.meshes['MSH1'].min_moment('My')
+    My_min = -tank_model.meshes['MSH1'].max_moment('My')
     Sx = max([element.membrane(element.width()/2, element.height()/2)[0, 0] for element in tank_model.plates.values()])*t
 
     # Check that the Pynite calculated values are within 8% of expected values. With a finer mesh the results are known to converge even closer, but 8% allows the model to run faster.
