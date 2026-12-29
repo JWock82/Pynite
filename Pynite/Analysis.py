@@ -735,6 +735,7 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
     iter_count = 0
     step_ratio = 1.0
     last_reasons = []
+    kept_plastic = set()
 
     # Each member's own local fixed end reactions for one full pushover increment. These must come
     # from the member itself: the global fixed end reaction vector sums the contributions of every
@@ -809,17 +810,21 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
         Delta_D = _unpartition(model, Delta_D1, Delta_D2, D1_indices, D2_indices)
 
         reversal_locations = []
+        reloading_locations = []
         for sub_member in _sub_members(model):
+
+            # Which ends were treated as unloading (elastic) in this trial
+            i_unloading, j_unloading = sub_member.i_reversal, sub_member.j_reversal
 
             # Find the magnitudes of the plastic deformations at the member's active hinges. A
             # negative value means the hinge is unloading elastically from the yield surface, in
             # which case it is flagged and treated as elastic when the step is repeated.
             lamb = sub_member.lamb(Delta_D, combo_name, push_combo, step_num)
-            if lamb[0, 0] < 0:
+            if lamb[0, 0] < 0 and (sub_member.name, 'i') not in kept_plastic:
                 sub_member.i_reversal = True
                 reversal_locations.append(f'{sub_member.name} i-node')
                 if log: print(f'- Plastic hinge unloading at member {sub_member.name} i-node')
-            if lamb[1, 0] < 0:
+            if lamb[1, 0] < 0 and (sub_member.name, 'j') not in kept_plastic:
                 sub_member.j_reversal = True
                 reversal_locations.append(f'{sub_member.name} j-node')
                 if log: print(f'- Plastic hinge unloading at member {sub_member.name} j-node')
@@ -837,7 +842,21 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
             # its displacement increment, plus the fixed end reactions from any member loads
             sub_member.df_nonlin[combo_name] = sub_member.f(combo_name, Delta_d, Delta_fer)
 
-        if tc_changed or reversal_locations:
+            # A hinge treated as unloading must actually move back inside its yield surface. If it
+            # moved outward through the surface instead, it was not unloading: treat it as plastic
+            # again, and keep it plastic for the rest of this step so it can't flip back and forth.
+            f = asarray(sub_member.f_nonlin[combo_name], dtype=float).reshape(-1)
+            df = asarray(sub_member.df_nonlin[combo_name], dtype=float).reshape(-1)
+            for end, dof, unloading in (('i', 0, i_unloading), ('j', 6, j_unloading)):
+                if unloading:
+                    Phi_start = sub_member.section.Phi(*f[[dof, dof + 4, dof + 5]])
+                    Phi_end = sub_member.section.Phi(*(f[[dof, dof + 4, dof + 5]] + df[[dof, dof + 4, dof + 5]]))
+                    if Phi_end > max(1.0, Phi_start):
+                        setattr(sub_member, end + '_reversal', False)
+                        kept_plastic.add((sub_member.name, end))
+                        reloading_locations.append(f'{sub_member.name} {end}-node')
+
+        if tc_changed or reversal_locations or reloading_locations:
 
             # The stiffness of the structure changed during the step, so repeat it with the new
             # stiffness before checking it against the yield surface
@@ -846,6 +865,8 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
                 last_reasons.append('tension/compression-only status changes')
             if reversal_locations:
                 last_reasons.append('plastic hinge unloading at ' + ', '.join(reversal_locations))
+            if reloading_locations:
+                last_reasons.append('hinge treated as unloading moved outward at ' + ', '.join(reloading_locations))
             if log: print('- Restarting load step due to ' + ' and '.join(last_reasons))
 
         else:
