@@ -13,9 +13,12 @@ with `P_Delta=True`.
 from math import isclose
 
 import numpy as np
+import pytest
 
+from Pynite import Analysis
 from Pynite.Analysis import _load_step_ratio, _yield_fraction
 from Pynite.FEModel3D import FEModel3D
+from Pynite.Section import PLASTIC_TOL
 from Pynite.Section import Section, SteelSection
 
 E = 29000  # ksi
@@ -413,6 +416,87 @@ def test_cantilever_mechanism_in_both_directions():
         assert isclose(results['load_factor'], 1/1.5, rel_tol=0.001), f'sign {sign}'
         M = model.members['M'].sub_members['Ma'].f_nonlin['Primary'][5]
         assert isclose(abs(M), Mp, rel_tol=0.001), f'sign {sign}'
+
+
+def test_hinge_unloads_elastically():
+    """A cantilever is preloaded to its plastic moment, then pushed back the other way. The hinge at
+    its base must unload elastically: the solver sees that the hinge would otherwise deform
+    plastically backward (a negative `lambda`) and treats it as elastic, so the base moment and tip
+    deflection follow the elastic solution."""
+
+    L, Iz, Mp = 120.0, 533, 50*96.8
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 50)
+    model.add_steel_section('W12x65', 19.1, 174, Iz, 2.18, 44.1, 96.8, 'Steel')
+    model.add_node('A', 0, 0, 0)
+    model.add_node('B', L, 0, 0)
+    model.def_support('A', True, True, True, True, True, True)
+    model.def_support('B', False, False, True, True, True, False)
+    model.add_member('M', 'A', 'B', 'Steel', 'W12x65')
+    model.add_node_load('B', 'FY', 0.9995*Mp/L, 'D')  # Phi = 0.999 at the base: a hinge from the start
+    model.add_node_load('B', 'FY', -0.5*Mp/L, 'Push')
+    model.add_load_combo('Primary', {'D': 1})
+    model.add_load_combo('Pushover', {'Push': 0.1})
+    with pytest.warns(UserWarning, match='yields'):
+        model.analyze_pushover(push_combo='Pushover', check_stability=False, log=False)
+    results = model.pushover_results('Primary')
+
+    assert results['status'] == 'completed'
+    assert [e['event'] for e in results['hinge_events']] == ['unloaded']
+    M = model.members['M'].sub_members['Ma'].f_nonlin['Primary'][5]
+    assert isclose(abs(M), (0.9995 - 0.5)*Mp, rel_tol=1e-6)
+    assert isclose(model.nodes['B'].DY['Primary'], (0.9995 - 0.5)*Mp/L*L**3/(3*E*Iz), rel_tol=1e-6)
+
+
+def test_unloading_hinge_stays_inside_yield_surface():
+    """A hinge treated as unloading (elastic) must not be pushed back out through its yield surface.
+
+    With several hinges, treating one as elastic changes how load redistributes, and the re-solved
+    step can push that end outward instead of unloading it. A fixed-base portal frame is pushed
+    until three hinges form, then loaded in a different pattern for one step (pushover analysis
+    itself only loads proportionally, so the second stage drives the solver's step directly)."""
+
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 36)
+    model.add_steel_section('W10x45', 13.3, 53.4, 248, 1.51, 20.3, 54.9, 'Steel')
+    model.add_steel_section('W27x84', 24.8, 106, 2850, 2.81, 33.2, 244, 'Steel')
+    for name, x, y in (('a', 0, 0), ('am', 0, 72), ('b', 0, 144), ('m', 240, 144),
+                       ('d', 480, 144), ('cm', 480, 72), ('c', 480, 0)):
+        model.add_node(name, x, y, 0)
+    model.def_support('a', True, True, False, False, False, True)
+    model.def_support('c', True, True, False, False, False, True)
+    _planar(model)
+    model.add_member('ab', 'a', 'b', 'Steel', 'W10x45')
+    model.add_member('cd', 'c', 'd', 'Steel', 'W10x45')
+    model.add_member('bd', 'b', 'd', 'Steel', 'W27x84')
+
+    # Stage 1: push until hinges form at the right column's base and top and at midspan
+    model.add_node_load('b', 'FX', 40, 'PushA')
+    model.add_node_load('m', 'FY', -200, 'PushA')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'PushA': 0.01})
+    model.analyze_pushover(push_combo='Pushover', check_stability=False, log=False,
+                           control_node='b', control_direction='DX', control_limit=1.0)
+    assert len(Analysis._plastic_hinges(model, 'Primary')) == 4  # 3 locations; midspan counts twice
+
+    # Stage 2: one step of a different load pattern
+    for node, direction, P in (('b', 'FX', 33), ('d', 'FX', 5), ('m', 'FY', 16), ('b', 'FY', -32),
+                               ('d', 'FY', 55), ('am', 'FX', 61), ('cm', 'FX', -32)):
+        model.add_node_load(node, direction, P, 'PushB')
+    model.add_load_combo('StepB', {'PushB': 0.05})
+    for member in model.members.values():
+        member.active['StepB'] = True
+    model.solution = 'Pushover'  # adding loads clears the solution type
+    D1_indices, D2_indices, D2 = Analysis._partition_D(model)
+    P1 = Analysis._partition(model, model.P('StepB'), D1_indices, D2_indices)[0]
+    FER1 = Analysis._partition(model, model.FER('StepB'), D1_indices, D2_indices)[0]
+    Analysis._pushover_step(model, 'Primary', 'StepB', 1, P1, FER1, D1_indices, D2_indices, D2,
+                            log=False, check_stability=False, tol=0.01)
+
+    for sub_member in Analysis._sub_members(model):
+        for end in ('i', 'j'):
+            Phi = sub_member.section.Phi(*sub_member._end_forces_nonlin('Primary', end))
+            assert Phi <= 1 + PLASTIC_TOL, f'{sub_member.name} {end}-end: Phi = {Phi:.4f}'
 
 
 def test_enforced_displacement_is_not_reapplied():
