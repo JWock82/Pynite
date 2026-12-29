@@ -1005,6 +1005,21 @@ class FEModel3D:
                 if self.nodes[node_1_name].distance(self.nodes[node_2_name]) > tolerance:
                     continue
 
+                # Two different enforced displacements can't both be satisfied, so don't guess
+                enforced = ('EnforcedDX', 'EnforcedDY', 'EnforcedDZ', 'EnforcedRX', 'EnforcedRY', 'EnforcedRZ')
+                for dof in enforced:
+                    value_1 = getattr(self.nodes[node_1_name], dof)
+                    value_2 = getattr(self.nodes[node_2_name], dof)
+                    if value_1 is not None and value_2 is not None and not isclose(value_1, value_2):
+
+                        # Finish the merges already made, so that nodal loads aren't counted twice
+                        # if the conflict is fixed and the merge is run again
+                        for node_name in remove_list:
+                            self.nodes.pop(node_name)
+                        self.solution = None
+
+                        raise ValueError(f"Cannot merge node '{node_2_name}' into node '{node_1_name}': they have different values for {dof} ({value_2} and {value_1}).")
+
                 # Replace references to `node_2` in each element with references to `node_1`
                 for element, node_type in node_lookup[node_2_name]:
                     setattr(element, node_type, self.nodes[node_1_name])
@@ -1030,11 +1045,10 @@ class FEModel3D:
 
                 # Merge any enforced displacements (e.g. support settlements). They are stored on
                 # the node, so they would be lost when `node_2` is removed below.
-                enforced = ('EnforcedDX', 'EnforcedDY', 'EnforcedDZ', 'EnforcedRX', 'EnforcedRY', 'EnforcedRZ')
                 for dof in enforced:
                     value = getattr(self.nodes[node_2_name], dof)  # `None` means not enforced
                     if value is not None:  # Zero is a valid enforced displacement
-                        setattr(self.nodes[node_1_name], dof, value)  # Same rule as for springs
+                        setattr(self.nodes[node_1_name], dof, value)
 
                 # Fix the mesh labels
                 for mesh in self.meshes.values():

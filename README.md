@@ -74,6 +74,10 @@ Here's a list of projects that use Pynite:
 * Phaenotyp (https://github.com/bewegende-Architektur/Phaenotyp) (https://youtu.be/shloSw9HjVI)
 
 # What's New?
+3.4.1
+* Fixed enforced nodal displacements (e.g. support settlements) being lost when merging duplicate nodes. Results from affected models should be rechecked (Issue #384).
+* `merge_duplicate_nodes()` now raises a `ValueError` if the nodes being merged have different enforced displacements in the same direction. Previously one value was dropped without warning.
+
 3.4.0
 * `analyze_linear()` with the sparse solver now factorizes the stiffness matrix once and reuses it for every load combination, instead of refactorizing it for each one. Models with many load combinations solve noticeably faster. Results are unchanged, and unstable models are still reported.
 * Fixed the drilling (in-plane rotation) stiffness of plate and quad elements. The weak spring that stabilizes the drilling degree of freedom resisted rigid body rotation, so models with beams connected to plates or quads could show small moment imbalances in the statics check (Issue #102). The spring now acts on the difference between a node's drilling rotation and the element's in-plane rotation. Statics checks now balance, and results for most models change by much less than 0.1%.
