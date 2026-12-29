@@ -169,6 +169,25 @@ def test_merge_keeps_enforced_displacement_of_removed_node():
     assert model.nodes["N1"].RxnFY[combo] == pytest.approx(-3 * E * I * delta / L**3)
 
 
+def test_merge_rejects_conflicting_enforced_displacements():
+    model = FEModel3D()
+    for name in ("A", "B", "C"):
+        model.add_node(name, 0.0, 0.0, 0.0)
+    model.add_node_load("B", "FY", -10.0)
+    model.def_node_disp("A", "DY", -0.01)
+    model.def_node_disp("C", "DY", 0.0)  # Zero is a real value, so it conflicts too
+
+    with pytest.raises(ValueError, match="'C' into node 'A'.*EnforcedDY"):
+        model.merge_duplicate_nodes()
+
+    # Once the conflict is fixed the merge can be run again, without doubling the load from B
+    model.def_node_disp("C", "DY", -0.01)
+    model.merge_duplicate_nodes()
+    assert set(model.nodes) == {"A"}
+    assert model.nodes["A"].EnforcedDY == -0.01
+    assert len(model.nodes["A"].NodeLoads) == 1
+
+
 if __name__ == "__main__":
     import sys
     import pytest
