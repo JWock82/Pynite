@@ -433,8 +433,9 @@ class Member3D:
 
     def consistent_m(self, mass_combo_name, gravity: float = 1.0) -> NDArray[float64]:
 
-        # Get the section properties needed to form the local mass matrix
-        J = self.section.J
+        # Rotary inertia about x uses the polar moment of area Ip, the integral of y^2 + z^2 over A.
+        # The Saint-Venant torsion constant J governs the torsional stiffness GJ/L.
+        Ip = self.section.Iy + self.section.Iz
         L = self.L()
         A = self.section.A
 
@@ -461,18 +462,20 @@ class Member3D:
                 material_mass += factor*rho*L*A/gravity
 
         # Consistent mass matrix for 3D beam element
+        # With linear twist interpolation, the rxi and rxj terms are mass*Ip/A times
+        # 1/3 (140/420) on the diagonal and 1/6 (70/420) off the diagonal.
         #   [dxi     dyi     dzi      rxi      ryi      rzi      dxj  dyj     dzj    rxj      ryj      rzj   ]
         m_coeff = array([
             [140,    0,      0,       0,       0,       0,       70,  0,      0,     0,       0,       0     ],
             [0,      156,    0,       0,       0,       22*L,    0,   54,     0,     0,       0,       -13*L ],
             [0,      0,      156,     0,       -22*L,   0,       0,   0,      54,    0,       13*L,    0     ],
-            [0,      0,      0,       140*J/A, 0,       0,       0,   0,      0,     70*J/A,  0,       0     ],
+            [0,      0,      0,      140*Ip/A, 0,       0,       0,   0,      0,     70*Ip/A, 0,       0     ],
             [0,      0,      -22*L,   0,       4*L**2,  0,       0,   0,      -13*L, 0,       -3*L**2, 0     ],
             [0,      22*L,   0,       0,       0,       4*L**2,  0,   13*L,   0,     0,       0,       -3*L**2],
             [70,     0,      0,       0,       0,       0,       140, 0,      0,     0,       0,       0     ],
             [0,      54,     0,       0,       0,       13*L,    0,   156,    0,     0,       0,       -22*L ],
             [0,      0,      54,      0,       -13*L,   0,       0,   0,      156,   0,       22*L,    0     ],
-            [0,      0,      0,       70*J/A,  0,       0,       0,   0,      0,     140*J/A, 0,       0     ],
+            [0,      0,      0,       70*Ip/A, 0,       0,       0,   0,      0,    140*Ip/A, 0,       0     ],
             [0,      0,      13*L,    0,       -3*L**2, 0,       0,   0,      22*L,  0,       4*L**2,  0     ],
             [0,      -13*L,  0,       0,       0,       -3*L**2, 0,   -22*L,  0,     0,       0,       4*L**2]
         ])
