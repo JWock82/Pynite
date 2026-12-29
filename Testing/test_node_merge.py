@@ -143,9 +143,36 @@ def test_merged_node_loads_balance_support_reactions():
     assert fixed.RxnMZ['Factored'] == pytest.approx(31.2)
 
 
+def test_merge_keeps_enforced_displacement_of_removed_node():
+    # A 10 m cantilever along X, fixed at N1. The settlement of its tip is defined on a second
+    # node, N3, that sits on top of the tip node N2 and is merged into it.
+    L, E, I, delta = 10.0, 200e6, 1e-4, -0.01  # m, kPa, m^4, m
+    model = FEModel3D()
+    model.add_node("N1", 0.0, 0.0, 0.0)
+    model.add_node("N2", L, 0.0, 0.0)
+    model.add_node("N3", L, 0.0, 0.0)
+    model.add_material("Steel", E, 77e6, 0.3, 0.0)
+    model.add_section("S", 0.01, I, I, 2e-4)
+    model.add_member("M1", "N1", "N2", "Steel", "S")
+    model.def_support("N1", True, True, True, True, True, True)
+    model.def_node_disp("N3", "DY", delta)
+
+    model.merge_duplicate_nodes()
+    assert "N3" not in model.nodes
+    assert model.nodes["N2"].EnforcedDY == delta
+    model.analyze_linear()
+
+    # The tip moves by the enforced amount, and the force needed to move a cantilever tip by
+    # delta is 3*E*I*delta/L^3, which appears as the reaction at the fixed end (with sign).
+    combo = next(iter(model.load_combos))
+    assert model.nodes["N2"].DY[combo] == pytest.approx(delta)
+    assert model.nodes["N1"].RxnFY[combo] == pytest.approx(-3 * E * I * delta / L**3)
+
+
 if __name__ == "__main__":
     import sys
     import pytest
     # Allow running this file directly for convenience
     sys.exit(pytest.main([__file__, "-q"]))
+
 
