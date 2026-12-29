@@ -280,5 +280,33 @@ def test_quad_rigid_body_motion():
     for ratio in _rigid_body_forces('Quad'):
         assert ratio < 1e-10
 
+
+def test_rect_quad_moment_signs_match():
+    """Rectangular plates and quads must report moments with the same sign."""
+
+    def moments(element_type, loads):
+        model = FEModel3D()
+        model.add_material('Concrete', 2e7, 2e7/2.6, 0.3, 24)
+        for name, X, Y in [('A', 0, 0), ('B', 2, 0), ('C', 2, 3), ('D', 0, 3)]:
+            model.add_node(name, X, Y, 0)
+        add = model.add_quad if element_type == 'Quad' else model.add_plate
+        add('E1', 'A', 'B', 'C', 'D', 0.25, 'Concrete')
+        for node, direction, P in loads:
+            model.add_node_load(node, direction, P)
+        model.def_support('A', True, True, True, False, False, False)
+        model.def_support('B', False, True, True, False, False, False)
+        model.def_support('D', False, False, True, False, False, False)
+        model.analyze_linear()
+        if element_type == 'Quad':
+            return model.quads['E1'].moment(0, 0).flatten()
+        return model.plates['E1'].moment(1, 1.5).flatten()
+
+    cases = [[('A', 'MY', -7.5), ('D', 'MY', -7.5), ('B', 'MY', 7.5), ('C', 'MY', 7.5)],  # Mx
+             [('A', 'MX', 5), ('B', 'MX', 5), ('C', 'MX', -5), ('D', 'MX', -5)],          # My
+             [('C', 'FZ', 6)]]                                                            # Mxy
+
+    for i, loads in enumerate(cases):
+        assert moments('Rect', loads)[i]*moments('Quad', loads)[i] > 0
+
 if __name__ == '__main__':
     test_hydrostatic_quad()

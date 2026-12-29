@@ -77,6 +77,7 @@ Here's a list of projects that use Pynite:
 3.4.1
 * Fixed enforced nodal displacements (e.g. support settlements) being lost when merging duplicate nodes. Results from affected models should be rechecked (Issue #384).
 * `merge_duplicate_nodes()` now raises a `ValueError` if the nodes being merged have different enforced displacements in the same direction. Previously one value was dropped without warning.
+* **Sign change:** rectangular plates (`add_plate` and `element_type='Rect'` meshes) now report Mx, My and Mxy with the same sign as quads. Positive Mx and My cause tension on the local +z face. The signs had been opposite since the quad element was rewritten in 2024. Magnitudes, shears, and quads are unchanged. If your code uses the sign of `Rect` plate moments, or `max_moment()`/`min_moment()` on `Rect` meshes, please review it.
 
 3.4.0
 * `analyze_linear()` with the sparse solver now factorizes the stiffness matrix once and reuses it for every load combination, instead of refactorizing it for each one. Models with many load combinations solve noticeably faster. Results are unchanged, and unstable models are still reported.

@@ -92,6 +92,7 @@ Results Access
   - Bending moments: ``moment(xi, eta, local=True, combo_name='Combo')``
   - Shears: ``shear(xi, eta, local=True, combo_name='Combo')``
   - Membrane: ``membrane(xi, eta, local=True, combo_name='Combo')``
+- Positive Mx and My cause tension on the element's local +z face, for both plates and quads.
 
 API Cross-Links
 ===============

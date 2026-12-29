@@ -647,9 +647,9 @@ class Plate3D:
         """
         
         # Calculate and return internal moments
-        # A negative sign will be applied to change the sign convention to match that of
-        # Pynite's quadrilateral elements.
-        return -self.Db() @ self._Q(x, y) @ self._a(combo_name)
+        # Positive moments cause tension on the local +z face, matching Pynite's
+        # quadrilateral elements.
+        return self.Db() @ self._Q(x, y) @ self._a(combo_name)
  
     def shear(self, x: float, y: float, local: bool = True, combo_name: str = 'Combo 1') -> NDArray[float64]:
         """
