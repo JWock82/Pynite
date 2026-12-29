@@ -99,6 +99,23 @@ def test_support_and_spring_support_merge():
     assert f.support_DX is True and f.support_DZ is True
     assert f.spring_DY[0] == 5000.0
 
+def test_rbe3_merge():
+    model = FEModel3D()
+    # F will be canonical; G will be merged into F
+    model.add_node("ref", 0.0, 0.0, 0.0)
+    model.add_node("A", 0.0, 0.0, 1.0) # A will be canonical 
+    model.add_node("B", 0.0, 1.0, 0.0)
+    model.add_node("C", 1.0, 0.0, 0.0)
+
+    model.add_node("A2", 0.0, 0.0, 1.0001) # Will be merged into A
+
+    model.add_rbe3('rbe3', 'ref', ['A2', 'B', 'C'])
+
+    model.merge_duplicate_nodes(tolerance=0.001)
+
+    assert model.rbe3s['rbe3'].nodes() == [model.nodes['A'], model.nodes['B'], model.nodes['C'], model.nodes['ref']]
+
+
 
 def test_merge_preserves_nodal_loads():
     model = FEModel3D()
