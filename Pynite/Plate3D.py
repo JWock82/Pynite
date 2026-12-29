@@ -126,21 +126,25 @@ class Plate3D:
 
     def Db(self) -> NDArray[float64]:
         """
-        Returns the bending constitutive matrix for orthotropic materials [Db]
+        Returns the bending constitutive matrix [Db]
         """
 
         # Get the plate thickness and other material parameters
         t = self.t
         nu_xy = self.nu
         nu_yx = self.nu
-        Ex = self.E*self.kx_mod
-        Ey = self.E*self.ky_mod
+
+        # `kx_mod` and `ky_mod` only modify the in-plane (membrane) stiffness, so they don't
+        # appear here. The bending stiffness matrix in `ke_b` doesn't use them either.
+        Ex = self.E
+        Ey = self.E
         G = self.E/(2*(1 + self.nu))
 
-        # Calculate the constitutive matrix [Db]
+        # Calculate the constitutive matrix [Db]. The last term cancels the factor in front of the
+        # matrix, which leaves G*t**3/12 for twisting, as in `ke_b`.
         Db = t**3/(12*(1 - nu_xy*nu_yx))*array([[   Ex,    nu_yx*Ex, 0],
                                                 [nu_xy*Ey,    Ey,    0],
-                                                [   0,        0,     G]])
+                                                [   0,        0,    (1 - nu_xy*nu_yx)*G]])
 
         # Return the constitutive matrix [Db]
         return Db
