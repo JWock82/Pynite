@@ -20,7 +20,9 @@ In-plane stresses (tension, compression, and in-plane shear) are accurate for bo
 
 Orthotropic behavior
 ====================
-One useful feature in Pynite is the ability to model orthotropic behavior in plates. This allows the user to specify a stiffness modification factor ``kx_mod`` and ``ky_mod`` for each direction of a plate. This can be very useful for modeling stiffness reductions due to cracked concrete. A stiffness reduction factor of 0.35 would reduce the axial stiffness in the local y-direction by 65%.
+One useful feature in Pynite is the ability to model orthotropic in-plane (membrane) behavior in plates. This allows the user to specify a stiffness modification factor ``kx_mod`` and ``ky_mod`` for each direction of a plate. This can be very useful for modeling in-plane stiffness reductions due to cracked concrete, such as in shear walls. For example, ``ky_mod=0.35`` would reduce the axial stiffness in the local y-direction by 65%.
+
+These factors do not change the plate's out-of-plane bending stiffness or its in-plane shear stiffness. Do not rely on them to model cracking in slabs, or in walls that bend out-of-plane. Deflections from bending will still be based on the uncracked section.
 
 Note that right now the stiffness modification factor is always applied in the plate's local axes. If a surface contains plates with unaligned local axes it probably doesn't make sense to use this feature.
 
