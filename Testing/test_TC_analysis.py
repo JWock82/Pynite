@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from Pynite import FEModel3D
 
 def test_tc_braced_frame():
@@ -141,6 +143,76 @@ def test_tc_braced_frame():
     check_inactive_brace('Br1', '1.2D + 1.6L')
     check_inactive_brace('Br2', '1.2D + 1.6L')
     check_inactive_brace('Br2', '1.2D + 1.0E + 1.0L')
+
+@pytest.mark.parametrize('analysis', ['analyze', 'analyze_PDelta'])
+def test_comp_only_member_with_axial_load_converges(analysis):
+    """A compression-only member with an axial distributed load used to cycle on and off (Issue #394)."""
+
+    model = FEModel3D()
+    model.add_material('Steel', 200e6, 80e6, 0.3, 0.0)
+    model.add_section('Section', 0.01, 1e-6, 1e-6, 1e-6)
+    model.add_node('A', 0, 0, 0)
+    model.add_node('B', 1, 0, 0)
+    model.add_member('Brace', 'A', 'B', 'Steel', 'Section', comp_only=True)
+
+    # B can only move in X, and is restrained by a linear spring
+    model.def_support('A', True, True, True, True, True, True)
+    model.def_support('B', False, True, True, True, True, True)
+    model.def_support_spring('B', 'DX', 1e5)
+
+    model.add_member_dist_load('Brace', 'Fx', 1000, 1000)
+    model.add_node_load('B', 'FX', -1000)
+
+    getattr(model, analysis)()
+
+    # Half of the distributed load goes to B, leaving a net load of -500 shared by the brace
+    # (EA/L = 2e6) and the spring (1e5). P-Delta changes the stiffness by about 0.02%.
+    assert model.members['Brace'].active['Combo 1'] == True
+    assert math.isclose(model.nodes['B'].DX['Combo 1'], -500/2.1e6, rel_tol=1e-3)
+
+
+@pytest.mark.parametrize('analysis', ['analyze', 'analyze_PDelta'])
+def test_brace_with_self_weight_reactivates(analysis):
+    """A tension-only brace with self weight that goes slack in an early iteration must be able to
+    come back on. Units are kips and inches."""
+
+    model = FEModel3D()
+    model.add_material('Steel', 29000, 11200, 0.3, 0.49/12**3)
+    model.add_section('Frame', 9.71, 36.6, 171, 0.583)
+    model.add_section('Brace', 2.4, 3.67, 3.67, 0.0832)
+
+    # One bay, two story frame
+    for i in range(2):
+        for j in range(3):
+            model.add_node(f'N{i}{j}', 180*i, 144*j, 0)
+            if j == 0:
+                model.def_support(f'N{i}{j}', True, True, True, True, True, True)
+            else:
+                model.def_support(f'N{i}{j}', False, False, True, True, True, False)
+
+    for j in range(2):
+        model.add_member(f'C0{j}', f'N0{j}', f'N0{j+1}', 'Steel', 'Frame')
+        model.add_member(f'C1{j}', f'N1{j}', f'N1{j+1}', 'Steel', 'Frame')
+        model.add_member(f'B{j}', f'N0{j+1}', f'N1{j+1}', 'Steel', 'Frame')
+        model.add_member(f'Up{j}', f'N0{j}', f'N1{j+1}', 'Steel', 'Brace', tension_only=True)
+        model.add_member(f'Down{j}', f'N0{j+1}', f'N1{j}', 'Steel', 'Brace', tension_only=True)
+        for name in (f'Up{j}', f'Down{j}'):
+            model.def_releases(name, False, False, False, False, True, True,
+                               False, False, False, False, True, True)
+
+    model.add_member_self_weight('FY', -1, 'Case 1')
+    model.add_node_load('N01', 'FX', -20)
+    model.add_node_load('N02', 'FX', 5)
+    model.add_node_load('N02', 'FY', -50)
+    model.add_node_load('N12', 'FY', -50)
+
+    getattr(model, analysis)()
+
+    # Each story is braced by the diagonal its story shear puts in tension. 'Up1' goes slack in the
+    # first iteration, and must be reactivated once the other braces have dropped out.
+    active = {name: model.members[name].active['Combo 1'] for name in ('Up0', 'Down0', 'Up1', 'Down1')}
+    assert active == {'Up0': False, 'Down0': True, 'Up1': True, 'Down1': False}
+
 
 if __name__ == "__main__":
     test_tc_braced_frame()
