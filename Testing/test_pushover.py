@@ -152,8 +152,9 @@ def _portal_frame():
     return model
 
 
-def _example_10_5(P_Delta):
-    """The portal frame of Example 10.5 with its loads, analyzed by pushover."""
+def _example_10_5(P_Delta, **control):
+    """The portal frame of Example 10.5 with its loads, analyzed by pushover. Any `control`
+    keyword arguments are passed on to `analyze_pushover`."""
 
     model = _portal_frame()
     model.add_node_load('b', 'FX', 6, 'Push')
@@ -161,7 +162,7 @@ def _example_10_5(P_Delta):
     model.add_node_load('d', 'FY', -120, 'Push')
     model.add_load_combo('Primary', {})
     model.add_load_combo('Pushover', {'Push': 0.005})
-    model.analyze_pushover(push_combo='Pushover', P_Delta=P_Delta, check_stability=False, log=False)
+    model.analyze_pushover(push_combo='Pushover', P_Delta=P_Delta, check_stability=False, log=False, **control)
     return model, model.pushover_results('Primary')
 
 
@@ -205,6 +206,19 @@ def test_example_10_5_second_order():
     assert isclose(abs(f_bc[5]), 1831, rel_tol=0.01)    # at b
     assert isclose(abs(f_bc[11]), 8783, rel_tol=0.002)  # at c
     assert isclose(abs(f_cd[11]), 1720, rel_tol=0.002)  # at d
+
+
+def test_example_10_5_displacement_control():
+    """Example 10.5 under displacement control (pushing the top of the left column) must give
+    the same collapse loads and hinge sequence as load control, first- and second-order."""
+
+    for P_Delta, status, load_factor in ((False, 'mechanism', 0.972), (True, 'limit_point', 0.848)):
+        model, results = _example_10_5(P_Delta, control='displacement', control_node='b',
+                                       control_direction='DX', control_limit=20.0, control_increment=0.02)
+        assert results['status'] == status, f'P_Delta={P_Delta}'
+        assert isclose(results['load_factor'], load_factor, abs_tol=0.002), f'P_Delta={P_Delta}'
+        assert _formed(results)[0] == ('edb', 'j'), f'P_Delta={P_Delta}'
+        assert ('bca', 'j') in _formed(results)[1:], f'P_Delta={P_Delta}'
 
 
 def _two_bay_frame(P_Delta, P=350.0):
@@ -497,6 +511,49 @@ def test_unloading_hinge_stays_inside_yield_surface():
         for end in ('i', 'j'):
             Phi = sub_member.section.Phi(*sub_member._end_forces_nonlin('Primary', end))
             assert Phi <= 1 + PLASTIC_TOL, f'{sub_member.name} {end}-end: Phi = {Phi:.4f}'
+
+
+def _elastic_cantilever():
+    """An elastic cantilever (very high yield stress) with a tip load of 10 kips to push."""
+
+    model = FEModel3D()
+    model.add_material('Steel', E, G, 0.3, 0, 1e9)
+    model.add_steel_section('W12x65', 19.1, 174, 533, 2.18, 44.1, 96.8, 'Steel')
+    model.add_node('A', 0, 0, 0)
+    model.add_node('B', 120, 0, 0)
+    model.def_support('A', True, True, True, True, True, True)
+    model.def_support('B', False, False, True, True, True, False)
+    model.add_member('M', 'A', 'B', 'Steel', 'W12x65')
+    model.add_node_load('B', 'FY', 10, 'Push')
+    model.add_load_combo('Primary', {})
+    model.add_load_combo('Pushover', {'Push': 0.1})
+    return model
+
+
+def test_displacement_control_elastic_cantilever():
+    """Displacement control drives the tip of an elastic cantilever to its target, and the load
+    factor is the one that produces that deflection: Delta = (load factor)(10)L^3/(3EI)."""
+
+    model = _elastic_cantilever()
+    model.analyze_pushover(push_combo='Pushover', check_stability=False, log=False, control='displacement',
+                           control_node='B', control_direction='DY', control_limit=0.5, control_increment=0.1)
+    results = model.pushover_results('Primary')
+
+    assert results['status'] == 'target_displacement_reached'
+    assert isclose(model.nodes['B'].DY['Primary'], 0.5, rel_tol=1e-9)
+    assert isclose(results['load_factor'], 3*E*533*0.5/(10*120**3), rel_tol=1e-6)
+
+
+def test_displacement_control_input_checks():
+    """Displacement control needs a positive increment, and a control degree of freedom that is
+    free to move."""
+
+    with pytest.raises(ValueError, match='control_increment'):
+        _elastic_cantilever().analyze_pushover(push_combo='Pushover', control='displacement', control_node='B',
+                                               control_direction='DY', control_limit=0.5)
+    with pytest.raises(ValueError, match='supported'):
+        _elastic_cantilever().analyze_pushover(push_combo='Pushover', control='displacement', control_node='B',
+                                               control_direction='DZ', control_limit=0.5, control_increment=0.1)
 
 
 def test_enforced_displacement_is_not_reapplied():

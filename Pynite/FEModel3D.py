@@ -1,7 +1,7 @@
 # %%
 # `__future__` import required to use bar operators for optional type annotations
 from __future__ import annotations  # Allows more recent type hints features
-from math import isclose
+from math import copysign, isclose
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 import warnings
@@ -2718,7 +2718,7 @@ class FEModel3D:
 
         return fig, ax, save_path
 
-    def analyze_pushover(self, log=False, check_stability=True, push_combo='Push', max_iter=30, tol=0.01, sparse=True, combo_tags=None, control_node=None, control_direction='DX', control_limit=None, traces=None, P_Delta=False, mechanism_tol=1e-3):
+    def analyze_pushover(self, log=False, check_stability=True, push_combo='Push', max_iter=30, tol=0.01, sparse=True, combo_tags=None, control_node=None, control_direction='DX', control_limit=None, traces=None, P_Delta=False, mechanism_tol=1e-3, control='load', control_increment=None):
         """Performs a pushover analysis with optional second-order P-Delta effects.
 
         Each primary load combination is first applied in full (the "preload"). The pushover load
@@ -2733,6 +2733,12 @@ class FEModel3D:
         reaches its displacement limit, or when the structure collapses (a plastic mechanism forms
         or a stability limit point is reached). Collapse is not an error. It is recorded in the
         pushover state, see `pushover_results`.
+
+        With ``control='displacement'``, each step moves the control node by ``control_increment``
+        in ``control_direction`` instead, and the pushover load needed to do that is solved for.
+        The analysis ends when the control node reaches ``control_limit`` or the structure
+        collapses. The pushover combination then only defines the load pattern, and the reported
+        load factor is the multiple of its full (unfactored) loads that was applied.
 
         By default, the initial preload state is established using first-order analysis and the
         incremental pushover steps omit the geometric stiffness matrix. Set ``P_Delta=True`` to
@@ -2784,10 +2790,28 @@ class FEModel3D:
                               stiffness along the pushover load pattern falls below this fraction
                               of its initial value. Defaults to 0.001.
         :type mechanism_tol: float, optional
+        :param control: ``'load'`` (the default) steps the pushover load. ``'displacement'``
+                        steps the control node's displacement, which requires ``control_node``,
+                        ``control_limit`` and ``control_increment``.
+        :type control: str, optional
+        :param control_increment: For displacement control, how far the control node moves in
+                                  each step. Must be positive. The node moves from where the
+                                  preload left it toward ``control_limit``, which is the target for
+                                  its total displacement (sign included).
+        :type control_increment: float | None, optional
         """
 
         if control_limit is not None and control_node is None:
             raise ValueError('A control node must be specified when a pushover control limit is provided.')
+
+        control = control.lower()
+        if control not in ('load', 'displacement'):
+            raise ValueError("Pushover control must be 'load' or 'displacement'.")
+        if control == 'displacement':
+            if control_node is None or control_limit is None:
+                raise ValueError('Displacement control requires a control_node and a control_limit.')
+            if control_increment is None or control_increment <= 0:
+                raise ValueError('Displacement control requires a positive control_increment.')
 
         if control_direction.upper() not in ('DX', 'DY', 'DZ', 'RX', 'RY', 'RZ'):
             raise ValueError("Pushover control direction must be one of 'DX', 'DY', 'DZ', 'RX', 'RY', or 'RZ'.")
@@ -2834,6 +2858,15 @@ class FEModel3D:
 
         # Get the auxiliary list used to determine how the matrices will be partitioned
         D1_indices, D2_indices, D2 = Analysis._partition_D(self)
+
+        # For displacement control, find the control degree of freedom's position among the
+        # unknown displacements. It can't be a supported degree of freedom.
+        control_dof = None
+        if control == 'displacement':
+            dof = self.nodes[control_node].ID*6 + ('DX', 'DY', 'DZ', 'RX', 'RY', 'RZ').index(control_direction.upper())
+            if dof not in D1_indices:
+                raise ValueError(f"Displacement control needs a free degree of freedom, but {control_direction.upper()} at node '{control_node}' is supported.")
+            control_dof = list(D1_indices).index(dof)
 
         # Identify and tag the primary load combinations the pushover load will be added to.
         # Every load combination other than the pushover combination is a "primary" combination:
@@ -2962,7 +2995,7 @@ class FEModel3D:
                 state = self._pushover_state[combo.name]
                 hinges = preload_hinges
 
-                def record_progress(step_num, cumulative_fraction):
+                def record_progress(step_num, cumulative_fraction, load_factor):
                     """Updates the pushover state for the load applied so far, and logs hinge events."""
 
                     nonlocal hinges
@@ -2971,7 +3004,7 @@ class FEModel3D:
                     state.update({
                         'step_num': step_num,
                         'push_steps': push_steps,
-                        'load_factor': push_steps*load_step,
+                        'load_factor': load_factor,
                     })
 
                     new_hinges = Analysis._plastic_hinges(self, combo.name)
@@ -3017,13 +3050,26 @@ class FEModel3D:
 
                 step_num = 1
 
+                # Under displacement control, `control_limit` is the target for the control node's
+                # total displacement. It moves there from wherever the preload left it.
+                if control_dof is not None:
+                    control_start = float(getattr(self.nodes[control_node], control_direction.upper())[combo.name])
+                    control_sign = copysign(1.0, control_limit - control_start)
+
                 # Apply the pushover load in steps, summing deformations as we go, until the full pushover load has been analyzed
-                while round(state['load_factor'], 8) < 1.0:
+                # (under displacement control, until the control node reaches its target)
+                while control == 'displacement' or round(state['load_factor'], 8) < 1.0:
 
                     # Inform the user which pushover load step we're on
                     if log:
                         print('- Beginning pushover load step #' + str(step_num))
                         print(f"- Load_factor = {state['load_factor']}")
+
+                    # Under displacement control, move the control node one increment toward its
+                    # target, without passing it
+                    if control_dof is not None:
+                        current = float(getattr(self.nodes[control_node], control_direction.upper())[combo.name])
+                        step_increment = control_sign*min(control_increment, (control_limit - current)*control_sign)
 
                     cumulative_fraction = 0.0
                     try:
@@ -3037,11 +3083,18 @@ class FEModel3D:
                             # Run the next pushover load step on the part of the increment not yet applied
                             # Note: The validity of the pushover step is checked and handled within the _pushover_step method
                             remaining = 1 - cumulative_fraction
-                            accepted_fraction = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
+                            if control_dof is None:
+                                accepted_fraction, _ = Analysis._pushover_step(self, combo.name, push_combo, step_num, remaining*P1_push, remaining*FER1_push, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, remaining)
+                                load_factor = ((step_num - 1) + cumulative_fraction + remaining*accepted_fraction)*load_step
+                            else:
+                                # The full (unfactored) pushover loads are the reference load, so the
+                                # load the solver applies is the change in the load factor
+                                accepted_fraction, applied = Analysis._pushover_step(self, combo.name, push_combo, step_num, P1_push/load_step, FER1_push/load_step, D1_indices, D2_indices, D2, log, sparse, check_stability, tol, P_Delta, max_iter, mechanism_tol, 1/load_step, control_dof, remaining*step_increment)
+                                load_factor = state['load_factor'] + applied
 
                             # Determine how much of the load step has been applied so far
                             cumulative_fraction += remaining*accepted_fraction
-                            record_progress(step_num, cumulative_fraction)
+                            record_progress(step_num, cumulative_fraction, load_factor)
 
                             # Loop until a full load increment has been successfully applied
                             if round(cumulative_fraction, 4) == 1.0:
@@ -3075,7 +3128,12 @@ class FEModel3D:
 
                     record_traces()
 
-                    if control_limit is not None and control_displacement is not None and abs(control_displacement) >= abs(control_limit):
+                    if control_dof is None:
+                        target_reached = control_limit is not None and control_displacement is not None and abs(control_displacement) >= abs(control_limit)
+                    else:
+                        target_reached = (control_limit - control_displacement)*control_sign <= 1e-9*abs(control_limit - control_start)
+
+                    if target_reached:
                         state.update({
                             'status': 'target_displacement_reached',
                             'message': (
