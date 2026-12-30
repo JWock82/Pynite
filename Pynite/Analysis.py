@@ -676,7 +676,7 @@ def _check_pushover_stiffness(model: FEModel3D, combo_name: str, Delta_P: NDArra
             stiffness_ratio=ratio)
 
 
-def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0) -> float:
+def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num: int, Delta_P1: NDArray[float64], Delta_FER1: NDArray[float64], D1_indices: list[int], D2_indices: list[int], D2: NDArray[float64], log: bool = True, sparse: bool = True, check_stability: bool = False, tol: float = 0, P_Delta: bool = False, max_iter: int = 30, mechanism_tol: float = 1e-3, push_scale: float = 1.0, control_dof: int | None = None, control_increment: float = 0.0) -> tuple[float, float]:
     """Apply one trial pushover increment and retry it until the step is valid.
 
     This follows the plastic hinge method of Chapters 10 and 12 of `Matrix Structural Analysis,
@@ -716,7 +716,14 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
     :param push_scale: The fraction of one full pushover increment (one application of
                        `push_combo`) that `Delta_P1` and `Delta_FER1` represent.
                        Used to scale each member's own fixed end reactions.
-    :return: Fraction of the requested increment accepted after cutbacks.
+    :param control_dof: For displacement control, the position of the control degree of freedom
+                        in the vector of unknown displacements (`D1`). `None` (the default) for
+                        load control.
+    :param control_increment: For displacement control, how far the control degree of freedom
+                              should move in this step. The load is scaled to produce it.
+    :return: The fraction of the requested increment accepted after cutbacks, and the fraction of
+             the load increment (`Delta_P1`, `Delta_FER1`) that was applied. Under load control
+             the two are equal.
     :raises PushoverLimitReached: If the structure can resist no further load.
     :raises RuntimeError: If the step exceeds ``max_iter`` retries.
     """
@@ -765,7 +772,9 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
         # (member loads are converted to equivalent nodal loads this way). `step_ratio` shrinks
         # the increment when an earlier trial found a hinge forming partway through it.
         if log: print('- Calculating changes to the global displacement vector')
-        Delta_P = step_ratio*subtract(Delta_P1, Delta_FER1)
+        # Under displacement control the load is solved for once at full size, then scaled below.
+        load_ratio = step_ratio if control_dof is None else 1.0
+        Delta_P = load_ratio*subtract(Delta_P1, Delta_FER1)
         if K11.shape == (0, 0):
             # All displacements are known, so D1 is an empty vector
             Delta_D1 = zeros((0, 1))
@@ -787,6 +796,20 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
 
             if not isfinite(Delta_D1).all():
                 raise PushoverLimitReached('unstable', 'the stiffness matrix became singular')
+
+        # Displacement control: scale the load (and, since the step is linear, the displacements
+        # it causes) so the control degree of freedom moves by the requested amount
+        if control_dof is not None:
+            # How far the full reference load moves the control degree of freedom
+            control_disp_ref = float(Delta_D1[control_dof, 0])
+            load_ratio = step_ratio*control_increment/control_disp_ref if control_disp_ref != 0.0 else 0.0
+            if load_ratio <= 0.0:
+                raise PushoverLimitReached(
+                    'limit_point',
+                    'the control degree of freedom no longer moves toward its target under '
+                    'increasing load')
+            Delta_P = load_ratio*Delta_P
+            Delta_D1 = load_ratio*Delta_D1
 
         # Stop if the structure has no stiffness left to resist the pushover load.
         #
@@ -836,7 +859,7 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
             j_dofs = slice(sub_member.j_node.ID*6, sub_member.j_node.ID*6 + 6)
             T = sub_member.T()
             Delta_d = T @ vstack((Delta_D[i_dofs], Delta_D[j_dofs]))
-            Delta_fer = step_ratio*push_scale*member_fer[sub_member.name]
+            Delta_fer = load_ratio*push_scale*member_fer[sub_member.name]
 
             # The change in the member's end forces for this step: its tangent stiffness times
             # its displacement increment, plus the fixed end reactions from any member loads
@@ -897,7 +920,7 @@ def _pushover_step(model: FEModel3D, combo_name: str, push_combo: str, step_num:
                 if P_Delta:
                     _update_pushover_geometry(model, Delta_D, combo_name)
 
-                return step_ratio
+                return step_ratio, load_ratio
 
         # Undo the tentative load step before trying again
         _sum_displacements(model, -Delta_D1, Delta_D2, D1_indices, D2_indices, model.load_combos[combo_name])
