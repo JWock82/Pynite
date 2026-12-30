@@ -106,6 +106,12 @@ Tension-only and compression-only analysis is an iterative process. When using t
 members be sure to perform a non-linear analysis. Do not use the ``FEModel3D.analyze_linear()``
 method.
 
+These members are intended for bracing, where the axial force is nearly constant along the member.
+Pynite uses the member's average axial force to decide whether it is active, so a member with axial
+loads along its length (including self-weight) can show a small force of the wrong sign near one
+end. Avoid using tension-only or compression-only members where the axial force varies
+significantly along the length, such as drag struts.
+
 Member loads
 ============
 

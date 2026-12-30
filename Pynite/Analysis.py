@@ -1180,12 +1180,13 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
         status needs to change based on the displacement and a specified tolerance, the analysis
         is flagged as not converged, and the spring's `active` status is updated.
     *   **Member Convergence**: It checks each physical member in the model. If a
-        tension-only member is active but has a maximum axial force greater than the
+        tension-only member is active but has an average axial force greater than the
         `member_tolerance` (indicating compression), or if a compression-only member is active
-        but has a minimum axial force less than `-member_tolerance` (indicating tension),
+        but has an average axial force less than `-member_tolerance` (indicating tension),
         that physical member and all its sub-members are deactivated. Inactive members and
         springs are reactivated when their local end displacements indicate a force they can
-        resist. Either change flags the analysis as not converged.
+        resist. Either change flags the analysis as not converged. During pushover load steps
+        the maximum and minimum axial forces are used to deactivate members instead of the average.
     *   **Sub-member Reset**: After checking, the `_solved_combo` flag for all sub-members is
         reset to `None`. This ensures that they will be resegmented and re-evaluated in subsequent
         iterations of the analysis, allowing for further changes as needed for convergence.
@@ -1263,9 +1264,9 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
 
             # Spring axial force uses compression-positive sign convention.
             d = spring.d(combo_name)
-            N = -spring.ks*(d[6, 0] - d[0, 0])
+            P = -spring.ks*(d[6, 0] - d[0, 0])
 
-            if (spring.tension_only and N < -spring_tolerance) or (spring.comp_only and N > spring_tolerance):
+            if (spring.tension_only and P < -spring_tolerance) or (spring.comp_only and P > spring_tolerance):
                 if log:
                     print(f'- Reactivating spring {spring.name}')
                 spring.active[combo_name] = True
@@ -1276,11 +1277,27 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
         print('- Checking for tension/compression-only member convergence')
     for phys_member in model.members.values():
 
+        if phys_member.tension_only or phys_member.comp_only:
+
+            # Find the average axial force from the physical member's local end displacements,
+            # using compression-positive sign convention. Deactivation and reactivation both use
+            # this force. If they used different measures, a member with axial member loads could
+            # switch on and off without ever converging (Issue #394).
+            d = phys_member.d(combo_name)
+            P = -phys_member.section.A*phys_member.material.E/phys_member.L()*(d[6, 0] - d[0, 0])
+            P_max = P_min = P
+
+            # Once a member yields, its end displacements include plastic deformation and no longer
+            # give its axial force, so pushover load steps use the member's tracked forces instead
+            if model.solution == 'Pushover' and phys_member.active[combo_name]:
+                P_max = phys_member.max_axial(combo_name)
+                P_min = phys_member.min_axial(combo_name)
+
         # Only run the tension/compression only check if the member is still active
         if phys_member.active[combo_name] == True:
 
             # Check if a tension-only conditions exist
-            if phys_member.tension_only == True and phys_member.max_axial(combo_name) > member_tolerance:
+            if phys_member.tension_only == True and P_max > member_tolerance:
 
                 # Deactivate the physical member
                 if log:
@@ -1295,7 +1312,7 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
                 convergence = False
 
             # Check if a compression-only conditions exist
-            elif phys_member.comp_only == True and phys_member.min_axial(combo_name) < - member_tolerance:
+            elif phys_member.comp_only == True and P_min < -member_tolerance:
 
                 # Deactivate the physical member
                 if log:
@@ -1311,12 +1328,7 @@ def _check_TC_convergence(model: FEModel3D, combo_name: str = "Combo 1", log: bo
 
         elif phys_member.tension_only or phys_member.comp_only:
 
-            # Estimate the axial force from the physical member's local end
-            # displacements, using compression-positive sign convention.
-            d = phys_member.d(combo_name)
-            N = -phys_member.section.A*phys_member.material.E/phys_member.L()*(d[6, 0] - d[0, 0])
-
-            if (phys_member.tension_only and N < -member_tolerance) or (phys_member.comp_only and N > member_tolerance):
+            if (phys_member.tension_only and P < -member_tolerance) or (phys_member.comp_only and P > member_tolerance):
 
                 if log:
                     print(f'- Reactivating member {phys_member.name}')
