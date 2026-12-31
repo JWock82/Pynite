@@ -53,3 +53,39 @@ def test_renamed_spring_model_still_solves():
     model.analyze_linear()
     assert model.nodes['N2'].DX['Combo 1'] == pytest.approx(0.1)
     assert model.nodes['N1'].RxnFX['Combo 1'] == pytest.approx(-10)
+
+
+def test_delete_mesh_after_rename_removes_the_whole_mesh():
+    # Two separate 1 x 2 meshes of two quads each. Deleting the first leaves a gap in the quad
+    # numbering, which `rename` closes, so the second mesh's quads all change name.
+    model = FEModel3D()
+    model.add_material("Concrete", 518400.0, 216000.0, 0.17, 0.15)
+    for name, x in (("MSH1", 0.0), ("MSH2", 10.0)):
+        model.add_rectangle_mesh(name, 1.0, 1.0, 2.0, 1.0, "Concrete", origin=[x, 0.0, 0.0])
+        model.meshes[name].generate()
+    model.delete_mesh("MSH1")
+
+    model.rename()
+    model.delete_mesh("MSH2")
+
+    # Nothing was built outside the two meshes, so the model must be empty
+    assert len(model.quads) == 0
+    assert len(model.nodes) == 0
+
+
+def test_rename_drops_deleted_mesh_objects_before_their_names_are_reused():
+    # Three separate 1 x 2 meshes of two quads each. Deleting the last node of MSH1 removes its
+    # second quad from the model, and `rename` then hands that quad's name to one of MSH2's.
+    model = FEModel3D()
+    model.add_material("Concrete", 518400.0, 216000.0, 0.17, 0.15)
+    for name, x in (("MSH1", 0.0), ("MSH2", 10.0)):
+        model.add_rectangle_mesh(name, 1.0, 1.0, 2.0, 1.0, "Concrete", origin=[x, 0.0, 0.0])
+        model.meshes[name].generate()
+    model.delete_node(list(model.meshes["MSH1"].nodes)[-1])
+
+    model.rename()
+    model.delete_mesh("MSH1")
+
+    # Only MSH2 is left, with both of its quads and all six of its nodes
+    assert len(model.quads) == 2
+    assert len(model.nodes) == 6
