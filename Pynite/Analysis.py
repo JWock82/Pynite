@@ -127,48 +127,38 @@ def _check_stability(model: FEModel3D, K: NDArray[float64]) -> None:
     # Initialize the `unstable` flag to `False`
     unstable = False
 
+    # Support attribute name and console message for each of the 6 nodal degrees of freedom
+    dofs = (
+        ('support_DX', 'for translation in the global X direction.'),
+        ('support_DY', 'for translation in the global Y direction.'),
+        ('support_DZ', 'for translation in the global Z direction.'),
+        ('support_RX', 'for rotation about the global X axis.'),
+        ('support_RY', 'for rotation about the global Y axis.'),
+        ('support_RZ', 'for rotation about the global Z axis.'),
+    )
+
+    # Map each node ID to its node once so lookups are O(1) instead of scanning all nodes
+    nodes_by_id = {node.ID: node for node in model.nodes.values()}
+
+    # Read the main diagonal once so sparse matrices are not indexed one entry at a time
+    diagonal = K.diagonal()
+
     # Step through each diagonal term in the stiffness matrix
-    for i in range(K.shape[0]):
+    for i, k in enumerate(diagonal):
 
-        # Determine which node this term belongs to
-        node = [node for node in model.nodes.values() if node.ID == int(i/6)][0]
+        # Skip degrees of freedom with nonzero diagonal stiffness
+        if not isclose(k, 0):
+            continue
 
-        # Determine which degree of freedom this term belongs to
-        dof = i % 6
+        # Determine which node and local degree of freedom this term belongs to
+        node = nodes_by_id[i // 6]
+        support_attr, direction = dofs[i % 6]
 
-        # Check to see if this degree of freedom is supported
-        if dof == 0:
-            supported = node.support_DX
-        elif dof == 1:
-            supported = node.support_DY
-        elif dof == 2:
-            supported = node.support_DZ
-        elif dof == 3:
-            supported = node.support_RX
-        elif dof == 4:
-            supported = node.support_RY
-        elif dof == 5:
-            supported = node.support_RZ
-
-        # Check if the degree of freedom on this diagonal is unstable
-        if isclose(K[i, i], 0) and not supported:
+        # Check if this degree of freedom is unsupported and therefore unstable
+        if not getattr(node, support_attr):
 
             # Flag the model as unstable
             unstable = True
-
-            # Identify which direction this instability affects
-            if i%6 == 0:
-                direction = 'for translation in the global X direction.'
-            if i%6 == 1:
-                direction = 'for translation in the global Y direction.'
-            if i%6 == 2:
-                direction = 'for translation in the global Z direction.'
-            if i%6 == 3:
-                direction = 'for rotation about the global X axis.'
-            if i%6 == 4:
-                direction = 'for rotation about the global Y axis.'
-            if i%6 == 5:
-                direction = 'for rotation about the global Z axis.'
 
             # Print a message to the console
             print('* Nodal instability detected: node ' + node.name + ' is unstable ' + direction)

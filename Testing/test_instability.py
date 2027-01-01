@@ -7,6 +7,9 @@
 # degrees of freedom with zero diagonal stiffness; these models are globally rank-deficient while
 # every diagonal term is non-zero.
 
+from contextlib import redirect_stdout
+from io import StringIO
+import time
 import unittest
 from unittest.mock import patch
 
@@ -130,6 +133,120 @@ class TestInstabilityDetection(unittest.TestCase):
         model.def_support('n2', 0, 1, 1, 0, 0, 0)
         model.add_member_dist_load('m', 'Fy', -1, -1)
         return model
+
+
+class TestNodalStability(unittest.TestCase):
+    """Nodal stability checks must report unsupported zero-stiffness DOFs and scale linearly."""
+
+    def test_reports_only_unsupported_zero_diagonal_dofs(self):
+        # A real cantilever paired with an isolated node supported in DX, DZ, and RY leaves only
+        # DY, RX, and RZ unsupported with zero diagonal stiffness.
+        for sparse in (True, False):
+            with self.subTest(sparse=sparse):
+                # Build the model through the public API
+                model = FEModel3D()
+                model.add_node('n1', 0, 0, 0)
+                model.add_node('n2', 10, 0, 0)
+                model.add_node('free', 20, 0, 0)
+                model.add_material('steel', 29000, 11200, 0.3, 0.284)
+                model.add_section('S', 10, 100, 150, 250)
+                model.add_member('m', 'n1', 'n2', 'steel', 'S')
+                model.def_support('n1', True, True, True, True, True, True)
+                model.def_support('free', True, False, True, False, True, False)
+                model.add_load_combo('Combo 1', {'Case 1': 1.0})
+
+                # Number nodes and assemble Ke without running the check during assembly
+                Analysis._prepare_model(model)
+                K = model.Ke('Combo 1', log=False, check_stability=False, sparse=sparse)
+                if sparse:
+                    K = K.tocsr()
+
+                # Capture console output while running `_check_stability`
+                buffer = StringIO()
+                with redirect_stdout(buffer):
+                    with self.assertRaisesRegex(Exception, r'Unstable node\(s\)\.'):
+                        Analysis._check_stability(model, K)
+
+                # Confirm only the three unsupported DOFs are reported, in DOF order
+                expected = (
+                    '* Nodal instability detected: node free is unstable for translation in the global Y direction.\n'
+                    '* Nodal instability detected: node free is unstable for rotation about the global X axis.\n'
+                    '* Nodal instability detected: node free is unstable for rotation about the global Z axis.\n'
+                )
+                self.assertEqual(buffer.getvalue(), expected)
+
+    def test_unsupported_node_reports_all_six_dofs(self):
+        # A single unsupported node has zero diagonal stiffness in all six degrees of freedom.
+        for sparse in (True, False):
+            with self.subTest(sparse=sparse):
+                # Build a one-node unsupported model through the public API
+                model = FEModel3D()
+                model.add_node('free', 0, 0, 0)
+                model.add_load_combo('Combo 1', {'Case 1': 1.0})
+
+                # Number the node and assemble the 6x6 zero stiffness matrix
+                Analysis._prepare_model(model)
+                K = model.Ke('Combo 1', log=False, check_stability=False, sparse=sparse)
+                if sparse:
+                    K = K.tocsr()
+
+                # Capture console output while running `_check_stability`
+                buffer = StringIO()
+                with redirect_stdout(buffer):
+                    with self.assertRaisesRegex(Exception, r'Unstable node\(s\)\.'):
+                        Analysis._check_stability(model, K)
+
+                # Confirm all six DOFs are reported in global DOF order
+                expected = (
+                    '* Nodal instability detected: node free is unstable for translation in the global X direction.\n'
+                    '* Nodal instability detected: node free is unstable for translation in the global Y direction.\n'
+                    '* Nodal instability detected: node free is unstable for translation in the global Z direction.\n'
+                    '* Nodal instability detected: node free is unstable for rotation about the global X axis.\n'
+                    '* Nodal instability detected: node free is unstable for rotation about the global Y axis.\n'
+                    '* Nodal instability detected: node free is unstable for rotation about the global Z axis.\n'
+                )
+                self.assertEqual(buffer.getvalue(), expected)
+
+    def test_check_stability_scales_subquadratically(self):
+        # Scaling nodes by 8x (200 to 1600) multiplies runtime by ~8x for O(n) lookup and ~64x
+        # for an O(n^2) node scan.
+        def build_chain(num_nodes):
+            # Build a fixed-base chain of frame members so every diagonal entry is nonzero
+            model = FEModel3D()
+            model.add_material('steel', 29000, 11200, 0.3, 0.000284)
+            model.add_section('S', 10, 100, 150, 250)
+            for i in range(num_nodes):
+                model.add_node(f'N{i}', i*10.0, 0.0, 0.0)
+            for i in range(num_nodes - 1):
+                model.add_member(f'M{i}', f'N{i}', f'N{i + 1}', 'steel', 'S')
+            model.def_support('N0', True, True, True, True, True, True)
+            model.add_load_combo('Combo 1', {'Case 1': 1.0})
+            Analysis._prepare_model(model)
+            K = model.Ke('Combo 1', log=False, check_stability=False, sparse=True).tocsr()
+            return model, K
+
+        def best_time(model, K, repeats=3):
+            # Take the shortest of several runs to filter out transient OS or GC pauses
+            best = float('inf')
+            for _ in range(repeats):
+                start = time.perf_counter()
+                Analysis._check_stability(model, K)
+                best = min(best, time.perf_counter() - start)
+            return best
+
+        # Assemble both models before timing so assembly cost is excluded
+        small_model, small_K = build_chain(200)
+        large_model, large_K = build_chain(1600)
+        t_small = best_time(small_model, small_K)
+        t_large = best_time(large_model, large_K)
+
+        # Require less than 20x growth for an 8x increase in node count (linear is ~8x)
+        self.assertLess(
+            t_large,
+            20*t_small,
+            f'Expected sub-quadratic scaling for 8x nodes, got {t_large/t_small:.1f}x '
+            f'({t_small:.4f}s vs {t_large:.4f}s)',
+        )
 
 
 if __name__ == '__main__':
