@@ -27,18 +27,11 @@ def _wall(element_type, sign=1):
     return model.meshes['Wall']
 
 
+@pytest.mark.parametrize('element_type', ['Quad', 'Rect'])
 @pytest.mark.parametrize('sign', [1, -1])
-def test_quad_mesh_global_mz(sign):
-    wall = _wall('Quad', sign)
+def test_mesh_global_mz(element_type, sign):
+    wall = _wall(element_type, sign)
     assert wall.max_moment('MZ') == pytest.approx(5*sign, rel=1e-6)
     assert wall.min_moment('MZ') == pytest.approx(5*sign, rel=1e-6)
     assert wall.max_moment('MX') == pytest.approx(0, abs=1e-6)
     assert wall.max_moment('MY') == pytest.approx(0, abs=1e-6)
-
-
-def test_rect_mesh_global_mz_is_rejected():
-    wall = _wall('Rect')
-    with pytest.raises(NotImplementedError):
-        wall.max_moment('MZ')
-    with pytest.raises(NotImplementedError):
-        wall.min_moment('MZ')

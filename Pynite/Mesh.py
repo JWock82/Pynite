@@ -393,9 +393,6 @@ class Mesh:
 
             # Determine evaluation points depending on element type
             if element.type == 'Rect':
-                # Rectangular plates only report local moments, so they have no global MZ
-                if direction == 'MZ':
-                    raise NotImplementedError("'MZ' is not available for 'Rect' elements. Use 'Quad' elements instead.")
                 # Use the rectangle's local (x, y) coordinate system
                 xi, yi = 0, 0
                 xj, yj = element.width(), 0
@@ -487,9 +484,6 @@ class Mesh:
 
             # Determine evaluation points depending on element type
             if element.type == 'Rect':
-                # Rectangular plates only report local moments, so they have no global MZ
-                if direction == 'MZ':
-                    raise NotImplementedError("'MZ' is not available for 'Rect' elements. Use 'Quad' elements instead.")
                 # Use the rectangle's local (x, y) coordinate system
                 xi, yi = 0, 0
                 xj, yj = element.width(), 0
