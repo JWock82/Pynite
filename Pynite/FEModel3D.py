@@ -3269,6 +3269,17 @@ class FEModel3D:
             self.quads[new_key].name = new_key
             id += 1
 
+        # Meshes keep their own dictionaries of nodes and elements, keyed by name. Re-key them,
+        # or `delete_mesh` would look up the old names and remove the wrong objects (or none).
+        for mesh in self.meshes.values():
+            # An object removed from the model (e.g. by `delete_node`) can still be listed in its
+            # mesh. It keeps its old name, which may now belong to another object, so drop it.
+            mesh.nodes = {node.name: node for node in mesh.nodes.values()
+                          if self.nodes.get(node.name) is node}  # Re-key by the new node names
+            mesh.elements = {element.name: element for element in mesh.elements.values()
+                             if self.quads.get(element.name) is element  # A quad still in the model
+                             or self.plates.get(element.name) is element}  # Or a plate still in it
+
     def orphaned_nodes(self):
         """
         Returns a list of the names of nodes that are not attached to any elements.
