@@ -537,7 +537,7 @@ class Mesh:
         must belong to a solved model prior to calling this method.
 
         :param direction: Membrane stress component to evaluate. Use local components ``'Sx'``,
-            ``'Sy'``, ``'Txy'``.
+            ``'Sy'``, ``'Txy'``, or global components ``'SX'``, ``'SY'``, ``'SZ'``.
         :type direction: str
         :param combo_tags: Either a single load combination name (``str``) or a list of
             tags (``list[str]``). If a list is provided, any load combination with at
@@ -548,7 +548,7 @@ class Mesh:
         """
 
         # Determine if local or global coordinate results have been requested
-        if direction in ['SX', 'SY']:
+        if direction in ['SX', 'SY', 'SZ']:
             local = False
         else:
             local = True
@@ -558,12 +558,13 @@ class Mesh:
             i = 0
         elif direction.upper() == 'SY':
             i = 1
-        elif direction == 'Sxy':
+        # 'Sxy' is the older name for 'Txy', and is still accepted
+        elif direction in ['Txy', 'Sxy', 'SZ']:
             i = 2
         else:
             raise Exception(
                 "Invalid direction specified for mesh membrane stress results. "
-                "Valid values are 'Sx', 'Sy', or 'Sxy'."
+                "Valid values are 'Sx', 'Sy', 'Txy', 'SX', 'SY', or 'SZ'."
             )
 
         # Initialize the maximum value
@@ -629,7 +630,7 @@ class Mesh:
         must belong to a solved model prior to calling this method.
 
         :param direction: Membrane stress component to evaluate. Use local components ``'Sx'``,
-            ``'Sy'``, ``'Txy'``.
+            ``'Sy'``, ``'Txy'``, or global components ``'SX'``, ``'SY'``, ``'SZ'``.
         :type direction: str
         :param combo_tags: Either a single load combination name (``str``) or a list of
             tags (``list[str]``). If a list is provided, any load combination with at
@@ -640,7 +641,7 @@ class Mesh:
         """
 
         # Determine if local or global coordinate results have been requested
-        if direction in ['SX', 'SY']:
+        if direction in ['SX', 'SY', 'SZ']:
             local = False
         else:
             local = True
@@ -650,12 +651,13 @@ class Mesh:
             i = 0
         elif direction.upper() == 'SY':
             i = 1
-        elif direction == 'Sxy':
+        # 'Sxy' is the older name for 'Txy', and is still accepted
+        elif direction in ['Txy', 'Sxy', 'SZ']:
             i = 2
         else:
             raise Exception(
                 "Invalid direction specified for mesh membrane stress results. "
-                "Valid values are 'Sx', 'Sy', or 'Sxy'."
+                "Valid values are 'Sx', 'Sy', 'Txy', 'SX', 'SY', or 'SZ'."
             )
 
         # Initialize the maximum value

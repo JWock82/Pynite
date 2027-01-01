@@ -730,7 +730,11 @@ class Plate3D:
                                   [0.0]])
 
     def membrane(self, x: float, y: float, local: bool = True, combo_name: str = 'Combo 1') -> NDArray[float64]:
-        
+        """
+        Returns the membrane stresses at any point in the plate: [[Sx], [Sy], [Txy]], or
+        [[SX], [SY], [SZ]] if `local` is False.
+        """
+
         # Convert the (x, y) coordinates to (r, x) coordinates
         r = -1 + 2*x/self.width()
         s = -1 + 2*y/self.height()
@@ -778,4 +782,4 @@ class Plate3D:
 
         return array([[S_global[0, 0]],
                       [S_global[1, 1]],
-                      [S_global[0, 1]]])
+                      [S_global[2, 2]]])

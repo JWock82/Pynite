@@ -58,7 +58,7 @@ def test_cantilever_global_results(orientation, element_type):
     xx = np.outer(x, x)
     assert moment == pytest.approx(-V*(L - 1.5)*np.diag(xx), abs=1e-6)
     assert shear == pytest.approx(V*x, abs=1e-6)
-    assert membrane == pytest.approx(N/t*np.array([xx[0, 0], xx[1, 1], xx[0, 1]]), abs=1e-6)
+    assert membrane == pytest.approx(N/t*np.diag(xx), abs=1e-6)
 
 
 @pytest.mark.parametrize('element_type', ['Rect', 'Quad'])
@@ -86,3 +86,63 @@ def test_twist_global_moment(element_type):
     center = (1, 1) if element_type == 'Rect' else (0, 0)
     assert element.moment(*center).flatten() == pytest.approx([0, 0, -P/2], abs=1e-6)
     assert element.moment(*center, local=False).flatten() == pytest.approx([P/2, -P/2, 0], abs=1e-6)
+
+
+@pytest.mark.parametrize('element_type', ['Rect', 'Quad'])
+def test_in_plane_shear_global_membrane(element_type):
+    """
+    A flat square plate turned by 45 degrees, in pure in-plane shear with a local Txy of 40. The
+    plate is stretched along its A-C diagonal, which is along global Y, so SY = 40 and SX = -40.
+    """
+
+    S, t = 40, 0.2
+    model = FEModel3D()
+    model.add_material('Steel', 2e7, 2e7/2.6, 0.3, 0)
+    for name, x, y in [('A', 0, 0), ('B', 2, 0), ('C', 2, 2), ('D', 0, 2)]:
+        model.add_node(name, c45*(x - y), c45*(x + y), 0)
+    element = _add_element(model, element_type, 'P1', 'A', 'B', 'C', 'D')
+
+    # Each edge is 2 long, and half of its shear goes to either node. Fx and Fy are local.
+    for name, Fx, Fy in [('A', -S*t, -S*t), ('B', -S*t, S*t), ('C', S*t, S*t), ('D', S*t, -S*t)]:
+        model.add_node_load(name, 'FX', c45*(Fx - Fy))
+        model.add_node_load(name, 'FY', c45*(Fx + Fy))
+
+    model.def_support('A', True, True, True, False, False, False)
+    model.def_support('B', True, False, True, False, False, False)
+    model.def_support('D', False, False, True, False, False, False)
+    model.add_load_combo('Combo 1', {'Case 1': 1.0})
+    model.analyze_linear()
+
+    center = (1, 1) if element_type == 'Rect' else (0, 0)
+    assert element.membrane(*center).flatten() == pytest.approx([0, 0, S], abs=1e-6)
+    assert element.membrane(*center, local=False).flatten() == pytest.approx([-S, S, 0], abs=1e-6)
+
+
+@pytest.mark.parametrize('element_type', ['Rect', 'Quad'])
+def test_mesh_global_sz(element_type):
+    """
+    A wall in the global YZ plane, 2 tall (Z) by 3 long (Y), fixed at its base and pulled up by 5
+    per unit length along its top edge. By statics SZ = 5/0.25 = 20 everywhere.
+    """
+
+    model = FEModel3D()
+    model.add_material('Concrete', 2e7, 1e7, 0.0, 24)
+    model.add_rectangle_mesh('Wall', 1, 2, 3, 0.25, 'Concrete', plane='YZ', element_type=element_type)
+    wall = model.meshes['Wall']
+    wall.generate()
+
+    for node in model.nodes.values():
+        if node.Z == pytest.approx(0):
+            model.def_support(node.name, True, True, True, True, True, True)
+        elif node.Z == pytest.approx(2):
+            # End nodes take half the tributary length of interior nodes
+            end = node.Y == pytest.approx(0) or node.Y == pytest.approx(3)
+            model.add_node_load(node.name, 'FZ', 5*(0.5 if end else 1.0))
+
+    model.add_load_combo('Combo 1', {'Case 1': 1.0})
+    model.analyze_linear()
+
+    assert wall.max_membrane('SZ') == pytest.approx(20, rel=1e-6)
+    assert wall.min_membrane('SZ') == pytest.approx(20, rel=1e-6)
+    assert wall.max_membrane('SX') == pytest.approx(0, abs=1e-6)
+    assert wall.max_membrane('SY') == pytest.approx(0, abs=1e-6)
