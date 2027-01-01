@@ -1077,6 +1077,10 @@ class Quad3D:
         Returns
         -------
         Internal shear force per unit length of the quad element: [[Qx], [Qy]]
+
+        If `local` is False, the result is [[QX], [QY], [QZ]]. These are still out-of-plane shears,
+        acting along the quad's local z-axis. The subscripts name the global direction of the face
+        normal, not the direction of the shear force.
         """
 
         # Get the plate's local displacement vector
@@ -1121,22 +1125,16 @@ class Quad3D:
             # Get the direction cosines for the plate's local coordinate system
             dir_cos = self.T()[:3, :3]
 
-            # Transform the results to a global vector
-            Qx = float(Qx)
-            Qy = float(Qy)
-            Q_global = np.matmul(dir_cos.T, np.array([[Qx, 0,  0],
-                                                      [0,  Qy, 0],
-                                                      [0,  0,  0]]))
+            # Qx and Qy are out-of-plane shears. Both forces act along local z, and the subscripts name
+            # the normal of the face each one acts on. The face normals lie in the plane of the quad, so
+            # (Qx, Qy, 0) transforms as a vector.
+            Q_local = np.array([[Qx.item()],
+                                [Qy.item()],
+                                [0.0]])
 
-            # Extract results acting along each global axis
-            Qx_global = Q_global[0, 0]
-            Qy_global = Q_global[1, 1]
-            Qz_global = Q_global[2, 1]
-
-            # Return the results as a 2D matrix
-            return np.array([[Qx_global],
-                             [Qy_global],
-                             [Qz_global]])
+            # The rows of `dir_cos` are the local axes, so its transpose converts local to global.
+            # The result is [[QX], [QY], [QZ]].
+            return dir_cos.T @ Q_local
 
     def moment(self, xi:float=0.0, eta:float=0.0, local:bool=True, combo_name:str='Combo 1') -> NDArray[float64]:
         """
@@ -1202,16 +1200,17 @@ class Quad3D:
             dir_cos = self.T()[:3, :3]
 
             # Convert the local results to global results
-            Mx = float(Mx)
-            My = float(-My)
-            Mxy = float(Mxy)
+            Mx = Mx.item()
+            My = My.item()
+            Mxy = Mxy.item()
             M_local = np.array([
                 [Mx, Mxy, 0.0],
                 [Mxy, My, 0.0],
                 [0.0, 0.0, 0.0]
             ])
 
-            M_global_tensor = dir_cos @ M_local @ dir_cos.T
+            # The rows of `dir_cos` are the local axes, so its transpose converts local to global
+            M_global_tensor = dir_cos.T @ M_local @ dir_cos
 
             # Extract the results for each direction
             Mx_global = M_global_tensor[0, 0]
@@ -1264,16 +1263,17 @@ class Quad3D:
             dir_cos = self.T()[:3, :3]
 
             # Convert the local results to global results
-            Sx = float(Sx)
-            Sy = float(Sy)
-            Txy = float(Txy)
+            Sx = Sx.item()
+            Sy = Sy.item()
+            Txy = Txy.item()
             S_local = np.array([
                 [Sx, Txy, 0.0],
                 [Txy, Sy, 0.0],
                 [0.0, 0.0, 0.0]
             ])
 
-            S_global_tensor = dir_cos @ S_local @ dir_cos.T
+            # The rows of `dir_cos` are the local axes, so its transpose converts local to global
+            S_global_tensor = dir_cos.T @ S_local @ dir_cos
 
             # Extract the results for each direction
             Sx_global = S_global_tensor[0, 0]
