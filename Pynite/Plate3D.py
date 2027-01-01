@@ -645,15 +645,32 @@ class Plate3D:
             The x-coordinate in the plate's local coordinate system.
         y : number
             The y-coordinate in the plate's local coordinate system.
+        local : bool
+            If False, the global moments [[MX], [MY], [MZ]] are returned instead. Default is True.
         combo_name : string
             The name of the load combination to evaluate. The default is 'Combo 1'.
 
         """
-        
-        # Calculate and return internal moments
+
+        # Calculate internal moments
         # Positive moments cause tension on the local +z face, matching Pynite's
         # quadrilateral elements.
-        return self.Db() @ self._Q(x, y) @ self._a(combo_name)
+        M = self.Db() @ self._Q(x, y) @ self._a(combo_name)
+
+        if local:
+            return M
+
+        # The rows of `dir_cos` are the local axes, so its transpose converts local to global
+        dir_cos = self.T()[:3, :3]
+        Mx, My, Mxy = M.flatten()
+        M_local = array([[Mx, Mxy, 0.0],
+                         [Mxy, My, 0.0],
+                         [0.0, 0.0, 0.0]])
+        M_global = dir_cos.T @ M_local @ dir_cos
+
+        return array([[M_global[0, 0]],
+                      [M_global[1, 1]],
+                      [M_global[2, 2]]])
  
     def shear(self, x: float, y: float, local: bool = True, combo_name: str = 'Combo 1') -> NDArray[float64]:
         """
@@ -666,6 +683,10 @@ class Plate3D:
             The x-coordinate in the plate's local coordinate system.
         y : number
             The y-coordinate in the plate's local coordinate system.
+        local : bool
+            If False, the global shears [[QX], [QY], [QZ]] are returned instead. These are still
+            out-of-plane shears, named for the normal of the face they act on, not for the
+            direction of the force. Default is True.
         combo_name : string
             The name of the load combination to evaluate. The default is 'Combo 1'.
 
@@ -697,8 +718,16 @@ class Plate3D:
         Qy = (dMy_dy + dMxy_dx)[0]
 
         # Return internal shears
-        return array([[Qx], 
-                      [Qy]])
+        if local:
+            return array([[Qx],
+                          [Qy]])
+
+        # (Qx, Qy, 0) transforms as a vector, because the face normals lie in the plane of the plate.
+        # The rows of `dir_cos` are the local axes, so its transpose converts local to global.
+        dir_cos = self.T()[:3, :3]
+        return dir_cos.T @ array([[Qx],
+                                  [Qy],
+                                  [0.0]])
 
     def membrane(self, x: float, y: float, local: bool = True, combo_name: str = 'Combo 1') -> NDArray[float64]:
         
@@ -734,6 +763,19 @@ class Plate3D:
         Sy = H[0]*s1[1] + H[1]*s2[1] + H[2]*s3[1] + H[3]*s4[1]
         Txy = H[0]*s1[2] + H[1]*s2[2] + H[2]*s3[2] + H[3]*s4[2]
 
-        return array([Sx,
-                      Sy,
-                      Txy])
+        if local:
+            return array([Sx,
+                          Sy,
+                          Txy])
+
+        # The rows of `dir_cos` are the local axes, so its transpose converts local to global
+        dir_cos = self.T()[:3, :3]
+        Sx, Sy, Txy = Sx.item(), Sy.item(), Txy.item()
+        S_local = array([[Sx, Txy, 0.0],
+                         [Txy, Sy, 0.0],
+                         [0.0, 0.0, 0.0]])
+        S_global = dir_cos.T @ S_local @ dir_cos
+
+        return array([[S_global[0, 0]],
+                      [S_global[1, 1]],
+                      [S_global[0, 1]]])
