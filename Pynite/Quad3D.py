@@ -1152,7 +1152,8 @@ class Quad3D:
 
         Returns
         -------
-        Internal moment per unit length of the quad element: [[Mx], [My], [Mxy]]
+        Internal moment per unit length of the quad element: [[Mx], [My], [Mxy]], or
+        [[MX], [MY], [MZ]] if `local` is False.
         """
 
         # Get the plate's local displacement vector
@@ -1215,11 +1216,11 @@ class Quad3D:
             # Extract the results for each direction
             Mx_global = M_global_tensor[0, 0]
             My_global = M_global_tensor[1, 1]
-            Mxy_global = M_global_tensor[0, 1]
+            Mz_global = M_global_tensor[2, 2]
 
             return np.array([[Mx_global],
                              [My_global],
-                             [Mxy_global]])
+                             [Mz_global]])
 
 
     def membrane(self, xi:float=0, eta: float=0, local:bool=True, combo_name:str='Combo 1') -> NDArray[float64]:
