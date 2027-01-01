@@ -558,7 +558,8 @@ class Mesh:
             i = 0
         elif direction.upper() == 'SY':
             i = 1
-        elif direction == 'Txy' or direction == 'SZ':
+        # 'Sxy' is the older name for 'Txy', and is still accepted
+        elif direction in ['Txy', 'Sxy', 'SZ']:
             i = 2
         else:
             raise Exception(
@@ -650,7 +651,8 @@ class Mesh:
             i = 0
         elif direction.upper() == 'SY':
             i = 1
-        elif direction == 'Txy' or direction == 'SZ':
+        # 'Sxy' is the older name for 'Txy', and is still accepted
+        elif direction in ['Txy', 'Sxy', 'SZ']:
             i = 2
         else:
             raise Exception(
