@@ -175,7 +175,7 @@ class Mesh:
         must belong to a solved model prior to calling this method.
 
         :param direction: Shear component to evaluate. Use local components ``'Qx'`` or
-            ``'Qy'``, or global components ``'QX'`` or ``'QY'``. Defaults to ``'Qx'``.
+            ``'Qy'``, or global components ``'QX'``, ``'QY'`` or ``'QZ'``. Defaults to ``'Qx'``.
         :type direction: str
         :param combo_tags: Either a single load combination name (``str``) or a list of
             tags (``list[str]``). If a list is provided, any load combination with at
@@ -186,7 +186,7 @@ class Mesh:
         """
 
         # Determine if the shear is requested in local or global axes
-        if direction in ['QX', 'QY']:
+        if direction in ['QX', 'QY', 'QZ']:
             local = False
         else:
             local = True
@@ -196,10 +196,12 @@ class Mesh:
             i = 0
         elif direction.upper() == 'QY':
             i = 1
+        elif direction == 'QZ':
+            i = 2
         else:
             raise Exception(
                 "Invalid direction specified for mesh shear results. "
-                "Valid values are 'Qx', 'Qy', 'QX', or 'QY'."
+                "Valid values are 'Qx', 'Qy', 'QX', 'QY', or 'QZ'."
             )
 
         # Initialize the maximum value
@@ -265,7 +267,7 @@ class Mesh:
         must belong to a solved model prior to calling this method.
 
         :param direction: Shear component to evaluate. Use local components ``'Qx'`` or
-            ``'Qy'``, or global components ``'QX'`` or ``'QY'``. Defaults to ``'Qx'``.
+            ``'Qy'``, or global components ``'QX'``, ``'QY'`` or ``'QZ'``. Defaults to ``'Qx'``.
         :type direction: str
         :param combo_tags: Either a single load combination name (``str``) or a list of
             tags (``list[str]``). If a list is provided, any load combination with at
@@ -276,7 +278,7 @@ class Mesh:
         """
 
         # Determine if the shear is requested in local or global axes
-        if direction in ['QX', 'QY']:
+        if direction in ['QX', 'QY', 'QZ']:
             local = False
         else:
             local = True
@@ -286,10 +288,12 @@ class Mesh:
             i = 0
         elif direction.upper() == 'QY':
             i = 1
+        elif direction == 'QZ':
+            i = 2
         else:
             raise Exception(
                 "Invalid direction specified for mesh shear results. "
-                "Valid values are 'Qx', 'Qy', 'QX', or 'QY'."
+                "Valid values are 'Qx', 'Qy', 'QX', 'QY', or 'QZ'."
             )
 
         # Initialize the minimum value

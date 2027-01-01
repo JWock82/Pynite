@@ -86,6 +86,7 @@ Here's a list of projects that use Pynite:
 * Fixed rectangular plates (`add_plate` and `element_type='Rect'` meshes) ignoring `local=False`. Global moments, shears, and membrane stresses were returned in local coordinates without warning, including from directions such as `'MX'`, `'QY'` and `'SX'` in mesh results and contours. Results were only right where the plate's local axes matched the global axes. Local results were not affected. If you used global results for rectangular plates, they should be rechecked.
 * Global membrane stresses for quads and rectangular plates (`membrane(local=False)`) now return `[[SX], [SY], [SZ]]` instead of `[[SX], [SY], [SXY]]`, so the third value has a different meaning. Use the local `Txy` for in-plane shear. `max_membrane()` and `min_membrane()` now accept `'SZ'`, which gives vertical stress in walls when Z is up.
 * `max_membrane()` and `min_membrane()` now accept `'Txy'` for in-plane shear, matching the name used for contours. `'Sxy'` still works.
+* `max_shear()` and `min_shear()` now accept `'QZ'`. The `pyvista` renderer now draws `'MZ'`, `'QZ'` and `'SZ'` contours. `'MZ'` and `'QZ'` were accepted before, but nothing was drawn.
 
 3.4.0
 * `analyze_linear()` with the sparse solver now factorizes the stiffness matrix once and reuses it for every load combination, instead of refactorizing it for each one. Models with many load combinations solve noticeably faster. Results are unchanged, and unstable models are still reported.

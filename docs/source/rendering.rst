@@ -130,6 +130,8 @@ Display stress and result contours on plate and quad elements:
     my_rndr.color_map = 'Sy'          # Membrane stress in y-direction
     my_rndr.color_map = 'Txy'         # In-plane shear stress
 
+The ``pyvista`` renderer can also show global results: ``'MX'``, ``'MY'``, ``'MZ'``, ``'QX'``, ``'QY'``, ``'QZ'``, ``'SX'``, ``'SY'``, and ``'SZ'``. Global shears are named for the normal of the face they act on, not for the direction of the force.
+
 Scalar Bar for Contours
 -----------------------
 

@@ -2145,7 +2145,8 @@ def _PrepContour(model, stress_type='Mx', combo_name='Combo 1'):
 
     :param FEModel3D model: Model whose plates/quads are processed.
     :param str stress_type: Contour type (``'Mx'``, ``'My'``, ``'Mxy'``,
-        ``'Qx'``, ``'Qy'``, ``'Sx'``, ``'Sy'``, ``'Txy'``, or ``'dz'``).
+        ``'Qx'``, ``'Qy'``, ``'Sx'``, ``'Sy'``, ``'Txy'``, or ``'dz'``), or one of the global
+        results ``'MX'``, ``'MY'``, ``'MZ'``, ``'QX'``, ``'QY'``, ``'QZ'``, ``'SX'``, ``'SY'``, or ``'SZ'``.
     :param str combo_name: Load combination name (default ``'Combo 1'``).
     """
     if stress_type != None:
@@ -2155,7 +2156,7 @@ def _PrepContour(model, stress_type='Mx', combo_name='Combo 1'):
             node.contour = []
 
         # Check for global stresses:
-        if stress_type in ['MX', 'MY', 'MZ', 'QX', 'QY', 'QZ', 'SX', 'SY']:
+        if stress_type in ['MX', 'MY', 'MZ', 'QX', 'QY', 'QZ', 'SX', 'SY', 'SZ']:
             local = False
         else:
             local = True
@@ -2192,7 +2193,7 @@ def _PrepContour(model, stress_type='Mx', combo_name='Combo 1'):
                 element.j_node.contour.append(element.moment(r_right, s_bot, local, combo_name)[1])
                 element.m_node.contour.append(element.moment(r_right, s_top, local, combo_name)[1])
                 element.n_node.contour.append(element.moment(r_left, s_top, local, combo_name)[1])
-            elif stress_type.upper() == 'MXY':
+            elif stress_type.upper() == 'MXY' or stress_type == 'MZ':
                 element.i_node.contour.append(element.moment(r_left, s_bot, local, combo_name)[2])
                 element.j_node.contour.append(element.moment(r_right, s_bot, local, combo_name)[2])
                 element.m_node.contour.append(element.moment(r_right, s_top, local, combo_name)[2])
@@ -2207,6 +2208,11 @@ def _PrepContour(model, stress_type='Mx', combo_name='Combo 1'):
                 element.j_node.contour.append(element.shear(r_right, s_bot, local, combo_name)[1])
                 element.m_node.contour.append(element.shear(r_right, s_top, local, combo_name)[1])
                 element.n_node.contour.append(element.shear(r_left, s_top, local, combo_name)[1])
+            elif stress_type == 'QZ':
+                element.i_node.contour.append(element.shear(r_left, s_bot, local, combo_name)[2])
+                element.j_node.contour.append(element.shear(r_right, s_bot, local, combo_name)[2])
+                element.m_node.contour.append(element.shear(r_right, s_top, local, combo_name)[2])
+                element.n_node.contour.append(element.shear(r_left, s_top, local, combo_name)[2])
             elif stress_type.upper() == 'SX':
                 element.i_node.contour.append(element.membrane(r_left, s_bot, local, combo_name)[0])
                 element.j_node.contour.append(element.membrane(r_right, s_bot, local, combo_name)[0])
@@ -2217,7 +2223,7 @@ def _PrepContour(model, stress_type='Mx', combo_name='Combo 1'):
                 element.j_node.contour.append(element.membrane(r_right, s_bot, local, combo_name)[1])
                 element.m_node.contour.append(element.membrane(r_right, s_top, local, combo_name)[1])
                 element.n_node.contour.append(element.membrane(r_left, s_top, local, combo_name)[1])
-            elif stress_type.upper() == 'TXY':
+            elif stress_type.upper() == 'TXY' or stress_type == 'SZ':
                 element.i_node.contour.append(element.membrane(r_left, s_bot, local, combo_name)[2])
                 element.j_node.contour.append(element.membrane(r_right, s_bot, local, combo_name)[2])
                 element.m_node.contour.append(element.membrane(r_right, s_top, local, combo_name)[2])

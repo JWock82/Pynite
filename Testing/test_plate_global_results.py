@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from Pynite import FEModel3D
+from Pynite.Rendering import _PrepContour
 
 c30, s30 = 3**0.5/2, 0.5
 c45 = 0.5**0.5
@@ -146,3 +147,42 @@ def test_mesh_global_sz(element_type):
     assert wall.min_membrane('SZ') == pytest.approx(20, rel=1e-6)
     assert wall.max_membrane('SX') == pytest.approx(0, abs=1e-6)
     assert wall.max_membrane('SY') == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize('element_type', ['Rect', 'Quad'])
+def test_wall_z_contours_and_shear(element_type):
+    """
+    A wall in the global YZ plane, 2 tall (Z) by 3 long (Y), fixed at its base. Along its top edge
+    it carries a moment of 5, a pull of 5, and in a second combination a push of 5 toward +X, all
+    per unit length. By statics MZ = 5 and SZ = 5/0.25 = 20 everywhere, and QZ = -5 for the push,
+    because local z points toward -X.
+    """
+
+    model = FEModel3D()
+    model.add_material('Concrete', 2e7, 1e7, 0.0, 24)
+    model.add_rectangle_mesh('Wall', 1, 2, 3, 0.25, 'Concrete', plane='YZ', element_type=element_type)
+    wall = model.meshes['Wall']
+    wall.generate()
+
+    for node in model.nodes.values():
+        if node.Z == pytest.approx(0):
+            model.def_support(node.name, True, True, True, True, True, True)
+        elif node.Z == pytest.approx(2):
+            # End nodes take half the tributary length of interior nodes
+            end = node.Y == pytest.approx(0) or node.Y == pytest.approx(3)
+            load = 5*(0.5 if end else 1.0)
+            model.add_node_load(node.name, 'MY', load, case='Edge')
+            model.add_node_load(node.name, 'FZ', load, case='Edge')
+            model.add_node_load(node.name, 'FX', load, case='Push')
+
+    model.add_load_combo('Edge', {'Edge': 1.0})
+    model.add_load_combo('Push', {'Push': 1.0})
+    model.analyze_linear()
+
+    for stress_type, combo_name, expected in [('MZ', 'Edge', 5), ('SZ', 'Edge', 20), ('QZ', 'Push', -5)]:
+        _PrepContour(model, stress_type, combo_name)
+        for node in model.nodes.values():
+            assert node.contour == pytest.approx(expected, rel=1e-6)
+
+    assert wall.max_shear('QZ', 'Push') == pytest.approx(-5, rel=1e-6)
+    assert wall.min_shear('QZ', 'Push') == pytest.approx(-5, rel=1e-6)
