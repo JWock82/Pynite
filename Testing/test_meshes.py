@@ -7,7 +7,7 @@ import pytest
 @pytest.mark.parametrize('method, direction, extreme', [
     ('max_shear', 'Qy', max), ('min_shear', 'Qy', min),
     ('max_moment', 'My', max), ('min_moment', 'My', min),
-    ('max_membrane', 'Sxy', max), ('min_membrane', 'Sxy', min),
+    ('max_membrane', 'Txy', max), ('min_membrane', 'Txy', min),
 ])
 def test_mesh_result_combo_tags(element_type, method, direction, extreme):
     """Tag envelopes match named-combination results for both supported element types."""

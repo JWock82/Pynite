@@ -93,7 +93,7 @@ def test_rotated_quad_global_results():
     """
     A 2 x 3 plate in the global XY plane, turned by 45 degrees about Z. Its local x-axis points
     to (1, 1, 0) and its local y-axis to (-1, 1, 0). A stress of 40 along the local x-axis gives
-    SX = SY = SXY = 20, and a moment Mx = 5 gives MX = MY = 2.5.
+    SX = SY = 20, and a moment Mx = 5 gives MX = MY = 2.5.
     """
 
     # Edge moment per unit length, membrane stress, plate width, height and thickness
@@ -133,7 +133,7 @@ def test_rotated_quad_global_results():
     quad = model.quads['Q1']
     membrane = quad.membrane(local=False, combo_name='Pull').flatten()
     moment = quad.moment(local=False, combo_name='Bending').flatten()
-    assert membrane == pytest.approx([S/2, S/2, S/2], abs=1e-3)
+    assert membrane == pytest.approx([S/2, S/2, 0], abs=1e-3)
     assert moment == pytest.approx([m/2, m/2, 0], abs=1e-3)
 
     # The shear turns like a vector

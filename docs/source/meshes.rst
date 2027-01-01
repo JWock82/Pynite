@@ -247,7 +247,7 @@ combinations.
   ``Qx, Qy`` (local) or ``QX, QY`` (global).
 * :meth:`min_shear(direction='Qx', combo_tags=...)` – returns **min**.
 * :meth:`max_membrane(direction='Sx', combo_tags=...)` – returns **max** of
-  membrane ``Sx, Sy, Sxy`` (local) or ``SX, SY`` (global mem. components).
+  membrane ``Sx, Sy, Txy`` (local) or ``SX, SY, SZ`` (global mem. components).
 * :meth:`min_membrane(direction='Sx', combo_tags=...)` – returns **min**.
 
 **Notes**

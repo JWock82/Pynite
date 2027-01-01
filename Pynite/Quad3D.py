@@ -1224,6 +1224,10 @@ class Quad3D:
 
 
     def membrane(self, xi:float=0, eta: float=0, local:bool=True, combo_name:str='Combo 1') -> NDArray[float64]:
+        """
+        Returns the membrane stresses at any point in the quad element: [[Sx], [Sy], [Txy]], or
+        [[SX], [SY], [SZ]] if `local` is False.
+        """
 
         # Get the plate's local displacement vector. Slice out terms not related to membrane stresses.
         d = self.d(combo_name)[[0, 1, 6, 7, 12, 13, 18, 19], :]
@@ -1279,8 +1283,8 @@ class Quad3D:
             # Extract the results for each direction
             Sx_global = S_global_tensor[0, 0]
             Sy_global = S_global_tensor[1, 1]
-            Sxy_global = S_global_tensor[0, 1]
+            Sz_global = S_global_tensor[2, 2]
 
             return np.array([[Sx_global],
                              [Sy_global],
-                             [Sxy_global]])
+                             [Sz_global]])
