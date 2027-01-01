@@ -1077,6 +1077,10 @@ class Quad3D:
         Returns
         -------
         Internal shear force per unit length of the quad element: [[Qx], [Qy]]
+
+        If `local` is False, the result is [[QX], [QY], [QZ]]. These are still out-of-plane shears,
+        acting along the quad's local z-axis. The subscripts name the global direction of the face
+        normal, not the direction of the shear force.
         """
 
         # Get the plate's local displacement vector
@@ -1121,7 +1125,9 @@ class Quad3D:
             # Get the direction cosines for the plate's local coordinate system
             dir_cos = self.T()[:3, :3]
 
-            # The shears are the in-plane components of a vector in the local coordinate system
+            # Qx and Qy are out-of-plane shears. Both forces act along local z, and the subscripts name
+            # the normal of the face each one acts on. The face normals lie in the plane of the quad, so
+            # (Qx, Qy, 0) transforms as a vector.
             Q_local = np.array([[Qx.item()],
                                 [Qy.item()],
                                 [0.0]])

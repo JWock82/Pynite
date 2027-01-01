@@ -7,7 +7,7 @@ def test_wall_global_results():
     """
     A 2 x 3 wall in the global YZ plane. Its local x-axis is the global Y-axis, and its local
     y-axis is the global Z-axis. By statics it carries SY = 40 when pulled along Y, and MY = 5
-    under edge moments. Nothing acts along global X, which is normal to the wall.
+    under edge moments. SX and MX are zero, because global X is normal to the wall.
     """
 
     # Edge moment per unit length, membrane stress, wall length, height and thickness
@@ -49,7 +49,9 @@ def test_wall_global_results():
     assert membrane == pytest.approx([0, S, 0], abs=1e-3)
     assert moment == pytest.approx([0, m, 0], abs=1e-3)
 
-    # Local Qx acts along global Y, and local Qy along global Z
+    # Qx and Qy both act out of plane, along global X for this wall. Global shears are named for
+    # the face normal: Qx acts on the face normal to global Y, so it is reported as QY. Qy acts on
+    # the face normal to global Z, so it is reported as QZ.
     Qx, Qy = quad.shear(combo_name='Shear').flatten()
     assert abs(Qx) > 0.1
     assert quad.shear(local=False, combo_name='Shear').flatten() == pytest.approx([0, Qx, Qy])
