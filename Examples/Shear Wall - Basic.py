@@ -98,6 +98,6 @@ renderer.render_model()
 # Print the maximum displacement
 d_max = max([node.DX['Seismic'] for node in model.nodes.values()])
 print('Max displacement: ', d_max, 'in')
-print('Expected displacement from reference text: ', 7.623/E*t, 'in')
+print('Expected displacement from reference text: ', V*7.623/(E*t), 'in')
 print('Wall rigidity: ', V/d_max, 'kips/in')
 print('Expected rigidity from reference text: ', 1/7.623*E*t, 'kips/in')
